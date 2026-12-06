@@ -55,7 +55,9 @@ cli = [
     # The `semolina` command and nothing else needs these, so a backend service that only
     # queries does not install them (D6, 2026-10-16). The console script stays installed
     # without them and prints how to install this extra (`semolina.__main__.main`).
-    "typer>=0.12.0",
+    # Older typer breaks with click 8.2+ (`make_metavar()`), which it does not cap, and
+    # before 0.20.1 the codegen-dto epilog loses its section name under rich markup.
+    "typer>=0.20.1",
     "rich>=13.0.0",
     "jinja2>=3.1.0",
     # `--check` on both codegen commands reads the committed file with griffe: it parses
@@ -116,9 +118,9 @@ pandas = [
     # and `databricks-sql-connector`, which is why `fetch_df()` worked or failed depending
     # on which backend extra you happened to install (WINDOWS.md broken window 3).
     #
-    # Floor is conservative, not measured: behaviour was exercised at 2.3.3 and 3.0.5, and
-    # 2.0.0 itself was never run. It is the major-version boundary below which the
-    # nullable-dtype and Arrow-interop surface changes shape, not a version anyone tested.
+    # Floor measured: the `test-lowest` CI job runs the suite on it. 2.2.2 is the first
+    # pandas built against numpy 2; older ones fail on import with "numpy.dtype size
+    # changed".
     #
     # Composes `semolina[pyarrow]` because pandas alone cannot serve `fetch_df()`: ADBC's
     # `fetch_df` is `self.reader.read_pandas` (adbc_driver_manager/dbapi.py:1427-1428), and
@@ -127,17 +129,19 @@ pandas = [
     # deliberately does NOT compose it — `fetch_polars` is
     # `polars.from_arrow(self.fetch_arrow())` (:1430-1441), and `fetch_arrow()` returns the
     # raw stream handle without building a reader, so it never reaches that guard.
-    "pandas>=2.0.0",
+    "pandas>=2.2.2",
     "semolina[pyarrow]",
 ]
 polars = [
     # Optional: `fetch_polars()`. ADBC hands polars the raw Arrow PyCapsule stream, so this
     # path needs polars but NOT pyarrow — the two extras are independent on purpose.
     #
-    # Floor measured, not guessed: polars 1.0.0 was installed and exercised against both a
-    # `pyarrow.Table` and a PyCapsule stream, and maps Arrow `decimal128` to a native
-    # `Decimal(precision, scale)` dtype holding `decimal.Decimal` values — strictly better
-    # than pandas' `object` dtype, and the reason Phase 47's assumption A3 could be closed.
+    # Floor measured: the `test-lowest` CI job runs the suite on it. 1.3.0 is the first
+    # polars whose `DataFrame` accepts the driver's Arrow stream; 1.2 makes
+    # `fetch_polars()` raise "unsupported type 'ArrowArrayStreamHandle'". polars maps Arrow
+    # `decimal128` to a native `Decimal(precision, scale)` dtype holding `decimal.Decimal`
+    # values — strictly better than pandas' `object` dtype, and the reason Phase 47's
+    # assumption A3 could be closed.
     #
     # Deliberately uncapped (Phase 49 PD-03), and polars 2 works. polars 2 made
     # `from_arrow(<ArrowStreamExportable>)` return a one-column struct `Series`, which
@@ -145,8 +149,8 @@ polars = [
     # (apache/arrow-adbc#4915). 1.13.0 returns the frame again, and the base
     # `adbc-poolhouse>=1.8.1` floor brings that driver, so no cap is needed here. The lock
     # resolves polars 2, and `test_returns_a_frame_with_one_column_per_result_column_on_polars_2`
-    # in both cursor suites requires it.
-    "polars>=1.0.0",
+    # in both cursor suites requires it (marked `polars2`, which `test-lowest` deselects).
+    "polars>=1.3.0",
 ]
 arrowmodel = [
     # Optional: `.into(DTO)` / `iter_into(DTO)` — Arrow buffers to Pydantic v2 instances in
@@ -193,7 +197,9 @@ dev = [
     "jsonschema>=4.26.0",
     "pdbpp>=0.12.0.post1",
     "pydantic-settings>=2.7.0",
-    "pytest>=8.0.0",
+    # Before 8.4 tests/ci_skips.py misses an xfail(run=False) test that never ran
+    # (tests/test_ci_skips.py fails), so a not-run test could pass CI.
+    "pytest>=8.4.0",
     "pytest-adbc-replay>=1.2.0",
     "pytest-cov>=6.0.0",
     "pytest-xdist>=3.6.0",
@@ -299,6 +305,9 @@ markers = [
     # Wall-clock comparisons. CI and `just test` run these in a second, serial pass after
     # the `-n auto` one, so a loaded runner cannot skew a measurement against its baseline.
     "timing: compares elapsed wall-clock times; run outside -n auto (TEST-04)",
+    # The lowest-versions CI job installs polars 1.x, where these cannot run, so it
+    # deselects them; every other job resolves polars 2 and must run them.
+    "polars2: needs polars 2; deselected by the lowest-versions CI job",
 ]
 testpaths = ["tests", "src"]
 filterwarnings = [
