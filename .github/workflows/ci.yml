@@ -210,6 +210,63 @@ jobs:
         if: always()
         run: uv cache prune --ci
 
+  test-lowest:
+    name: Test with lowest direct dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # uv.lock resolves the newest release of everything, so the other jobs never install
+    # the floors pyproject.toml declares. This job resolves every direct dependency (and
+    # every dev dependency) to its lowest allowed version, so a floor that no longer works
+    # fails here instead of on a user's machine. The first run found pandas>=2.0.0,
+    # polars>=1.0.0, typer>=0.12.0 and pytest>=8.0.0 all broken. Only on the lowest
+    # supported Python, since that is where old floors are most likely to install.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+          python-version: "3.11"
+
+      # Not --locked: this re-resolves instead of installing uv.lock. The rewritten lock
+      # stays on the runner.
+      - name: Sync lowest dependencies
+        run: uv sync --resolution lowest-direct --dev --extra all
+
+      - name: Show the resolved floors
+        run: uv pip list
+
+      # Same reason as in the test job: parallel workers must not race on the install lock.
+      - name: Warm DuckDB semantic_views extension cache
+        run: |
+          uv run --no-sync python -c "
+          import adbc_driver_duckdb.dbapi as duckdb_adbc
+          con = duckdb_adbc.connect(':memory:')
+          cur = con.cursor()
+          cur.execute(\"INSTALL semantic_views FROM community\")
+          cur.execute(\"LOAD semantic_views\")
+          cur.close()
+          con.close()
+          "
+
+      # polars2 tests need polars 2 and would skip on the polars 1.x floor, and a skip fails
+      # CI (tests/ci_skips.py), so they are deselected here. The test job runs them.
+      # The jaffle-shop example is left to the test job: it is a separate workspace member
+      # whose own sync would undo this resolution.
+      - name: Run tests
+        run: uv run --no-sync pytest -n auto -m "not timing and not polars2"
+
+      - name: Run timing tests serially
+        run: uv run --no-sync pytest -m "timing and not polars2"
+
+      - name: Prune cache
+        if: always()
+        run: uv cache prune --ci
+
   docs:
     name: Build docs (strict)
     runs-on: ubuntu-latest

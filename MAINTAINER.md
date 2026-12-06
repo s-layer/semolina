@@ -20,7 +20,7 @@ Run all three before committing.
 | Command | What it covers | Also enforced in CI? |
 |---------|----------------|----------------------|
 | `prek run --all-files` | ruff lint + format, basedpyright strict (and standard over the jaffle-shop example), shellcheck, uv lockfile, blacken-docs, JSON/TOML/YAML syntax | Partly — CI runs ruff check, ruff format and basedpyright (both passes) as their own jobs. Nothing in CI runs shellcheck, `uv lock --check`, blacken-docs or the whitespace hooks, so those are local-only and a hook you skip is not caught later |
-| `just test` | unit + doctest + cassette-replay suite, then the jaffle-shop workspace member | Yes, across Python 3.11-3.15, plus coverage |
+| `just test` | unit + doctest + cassette-replay suite, then the jaffle-shop workspace member | Yes, across Python 3.11-3.15, plus coverage. A second job, `test-lowest`, runs the suite on Python 3.11 with every direct dependency at the floor `pyproject.toml` declares (`uv sync --resolution lowest-direct`), deselecting the `polars2` tests |
 | `just docs-build` | Sphinx in strict mode (`-W`, plus `nitpicky = True` in `conf.py`) | Yes, on every push and PR |
 
 `just test` starts with `uv sync --locked --dev --extra all`, and that step is what makes
@@ -28,6 +28,11 @@ the run mean anything. A plain `uv sync --dev` installs none of the `duckdb`, `s
 `polars`, `pandas` or `arrowmodel` extras, and roughly fifty test files then
 `pytest.importorskip` their way to a green run over a much smaller suite than CI executes.
 If your local skip count is far above CI's, the sync is the first thing to check.
+
+When you raise or lower a floor in `pyproject.toml`, check it the way `test-lowest` does:
+`uv sync --resolution lowest-direct --dev --extra all` into a fresh venv (an existing one
+can be left half-swapped), then `uv run --no-sync pytest -n auto -m "not timing and not polars2"`.
+That sync rewrites `uv.lock`, so restore it with `git checkout uv.lock` afterwards.
 
 The suite runs in two passes, in `just test` and in CI alike. Everything except the
 `timing` tests runs under `-n auto`; the `timing` tests, which compare a cancelled query's

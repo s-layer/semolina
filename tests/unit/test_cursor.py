@@ -1164,6 +1164,7 @@ class TestFetchPolars:
         assert "region" in frame.columns
         assert set(frame.get_column("region")) == {"US", "MX", "CA"}
 
+    @pytest.mark.polars2
     def test_returns_a_frame_with_one_column_per_result_column_on_polars_2(
         self, probe_engine: Engine
     ) -> None:
