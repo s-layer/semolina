@@ -22,6 +22,12 @@ assurance (threat T-48-24). Every row carries ``execute-schema``, ``zero-row`` o
 and a status — nothing else. The probe fetches no rows by construction, so no value is even
 in scope (threat T-48-22).
 
+**Metadata drifts too.** A field's ``description=``, ``label=``, ``synonyms=`` and
+``semantic_format=`` are compared against what the engine introspects
+(``Engine.introspected_metadata``, less any the view's ``unread_metadata`` names), as is the
+class's ``description=`` against the view's comment. A mismatch is drift, not a merge: the
+warehouse is what the model was generated from, so the committed copy is the stale one.
+
 The generation path is deliberately untouched by all of this: ``semolina codegen`` still
 builds models from warehouse metadata. Making generation probe-primary needs a canonical
 query builder, an offline fallback chain and route recording in emitted source; that is
@@ -33,8 +39,9 @@ two routes still disagree — Phase 47's central finding, surfaced rather than s
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from semolina.codegen.arrow_map import arrow_type_to_python
 from semolina.codegen.probe import probe_schema
@@ -42,7 +49,10 @@ from semolina.codegen.python_renderer import metric_annotation
 from semolina.codegen.type_compare import compared_annotation, generated_annotation
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     import pyarrow
+    from s_layer_semantic_formats import SemanticFormat
 
     from semolina.codegen.model_reader import CommittedField, CommittedModel
     from semolina.engines.base import Engine
@@ -120,7 +130,8 @@ class FieldCheckRow:
             :data:`ROUTE_METADATA`.
         status: :data:`STATUS_MATCH` or :data:`STATUS_DRIFT`.
         detail: Why the row drifted for a reason the two annotation columns cannot show
-            — a changed role or a stale ``source=``. Empty string when the annotations
+            — a changed role, a stale ``source=``, or metadata (description, label,
+            synonyms) that no longer matches the warehouse's. Empty string when the annotations
             are the whole story, which is the usual case. Kept out of the table's five
             columns so the report stays readable; the CLI prints the non-empty ones
             underneath it.
@@ -146,12 +157,15 @@ class ViewCheckReport:
         has_drift: True when any row drifted.
         probe_error: The reason the probe was unavailable, when it was. None on a probed
             run. Carried so the CLI can say *why* it fell back rather than only that it did.
+        detail: Drift in the view's own metadata (its description), which no field row can
+            show. Empty when there is none; when there is, ``has_drift`` is True.
     """
 
     view_name: str
     rows: list[FieldCheckRow]
     has_drift: bool
     probe_error: str | None = None
+    detail: str = ""
 
 
 def _canonical_model(view: IntrospectedView) -> Any:
@@ -179,36 +193,28 @@ def _canonical_model(view: IntrospectedView) -> Any:
     return SemanticViewMeta(view.class_name, (SemanticView,), namespace, view=view.view_name)
 
 
-def _field_groups(view: IntrospectedView, *, split_facts: bool) -> list[list[IntrospectedField]]:
+def _probe_fields(view: IntrospectedView) -> list[IntrospectedField]:
     """
-    Split a view's fields into the groups one query each can select.
+    List the fields the probe query selects: metrics, then dimensions, then facts.
+
+    One query selects them all on every backend. On DuckDB the builder lists a fact beside a
+    metric under ``dimensions``, which ``semantic_views`` 0.18.0 and later group on.
 
     Args:
         view: The introspection result.
-        split_facts: True for DuckDB, where ``semantic_view()`` cannot take ``facts`` and
-            ``metrics`` in one call.
 
     Returns:
-        One non-empty group per query to build.
+        The fields, metrics first. Empty for a view with no fields.
     """
     metrics = [f for f in view.fields if f.field_type == "metric"]
     dimensions = [f for f in view.fields if f.field_type == "dimension"]
     facts = [f for f in view.fields if f.field_type == "fact"]
-
-    if not split_facts:
-        group = metrics + dimensions + facts
-        return [group] if group else []
-
-    # DuckDB: mirror DuckDBEngine.introspect's two DESCRIBE SELECT statements — dimensions
-    # with metrics in one call, facts alone in the other. `DuckDBSQLBuilder` raises
-    # ValueError when facts and metrics are both present (engines/sql.py:1234-1240).
-    groups = [metrics + dimensions, facts]
-    return [group for group in groups if group]
+    return metrics + dimensions + facts
 
 
-def _build_query(model: Any, group: list[IntrospectedField]) -> Any:
+def _build_query(model: Any, fields: list[IntrospectedField]) -> Any:
     """
-    Build the unfiltered query selecting exactly one field group.
+    Build the unfiltered query selecting exactly *fields*.
 
     Unfiltered — all metrics plus all dimensions, no WHERE — because Snowflake refuses
     ``ExecuteSchema`` for a query carrying any bound parameter, and ``--check`` has no filter
@@ -217,14 +223,14 @@ def _build_query(model: Any, group: list[IntrospectedField]) -> Any:
 
     Args:
         model: The runtime ``SemanticView`` subclass.
-        group: The fields to select.
+        fields: The fields to select.
 
     Returns:
         The query object.
     """
     query = model.query()
-    metrics = [getattr(model, f.name) for f in group if f.field_type == "metric"]
-    non_metrics = [getattr(model, f.name) for f in group if f.field_type != "metric"]
+    metrics = [getattr(model, f.name) for f in fields if f.field_type == "metric"]
+    non_metrics = [getattr(model, f.name) for f in fields if f.field_type != "metric"]
     if metrics:
         query = query.metrics(*metrics)
     if non_metrics:
@@ -351,6 +357,120 @@ def _non_annotation_drift(
     return "; ".join(reasons)
 
 
+def _metadata_drift(
+    compared: frozenset[str], field: IntrospectedField, committed_field: CommittedField
+) -> str:
+    """
+    Describe how a committed field's metadata arguments differ from the warehouse's.
+
+    Only the attributes the engine reads are compared (``Engine.introspected_metadata``): a
+    backend with no slot for a label reports none, and a committed ``label=`` is then not
+    drift but something the warehouse cannot hold. A metadata argument the declaration
+    leaves out reads as empty, which is what the warehouse reports for a member without one;
+    one the reader could not evaluate (``CommittedField.unreadable``, already warned about)
+    is not compared. Synonyms compare as a set, since their order carries no meaning.
+
+    Args:
+        compared: The metadata attribute names the engine introspects.
+        field: The introspected field.
+        committed_field: The parsed committed declaration.
+
+    Returns:
+        A human-readable description, or the empty string when nothing differs.
+    """
+    reasons: list[str] = []
+    metadata = committed_field.metadata
+    compared = compared - committed_field.unreadable
+    if "description" in compared:
+        committed = metadata.get("description") or ""
+        if committed != field.description:
+            reasons.append(f"description: committed {committed!r}, warehouse {field.description!r}")
+    if "label" in compared:
+        committed_label = metadata.get("label")
+        if committed_label != field.label:
+            reasons.append(f"label: committed {committed_label!r}, warehouse {field.label!r}")
+    if "synonyms" in compared:
+        committed_synonyms = metadata.get("synonyms", ())
+        if not isinstance(committed_synonyms, tuple) or set(
+            cast("tuple[object, ...]", committed_synonyms)
+        ) != set(field.synonyms):
+            reasons.append(
+                f"synonyms: committed {committed_synonyms!r}, warehouse {field.synonyms!r}"
+            )
+    if "semantic_format" in compared:
+        format_drift = _format_drift(metadata.get("semantic_format"), field.semantic_format)
+        if format_drift:
+            reasons.append(format_drift)
+    return "; ".join(reasons)
+
+
+def _format_text(block: SemanticFormat | None) -> str:
+    """Write a block's normal form as compact JSON for a ``Detail`` line, or ``None``."""
+    if block is None:
+        return "None"
+    return json.dumps(block.normal_form(), sort_keys=True, separators=(",", ":"))
+
+
+def _format_drift(committed: object, warehouse: SemanticFormat | None) -> str:
+    """
+    Describe how a committed ``semantic_format=`` differs from the warehouse's block.
+
+    The two compare by normal form, so a committed format spelled with defaults left out,
+    or keys in another order, matches the block codegen would write.
+
+    Args:
+        committed: The committed argument as the reader evaluated it, or None for none.
+        warehouse: The block the warehouse's tags make, or None for none.
+
+    Returns:
+        A human-readable description, or the empty string when they match.
+    """
+    from s_layer_semantic_formats import SLayerValidationError, parse_block
+
+    if committed is None:
+        committed_block = None
+    else:
+        try:
+            committed_block = parse_block(cast("Mapping[str, Any]", committed))
+        except (SLayerValidationError, TypeError):
+            return (
+                "semantic_format: committed is not a valid block, "
+                f"warehouse {_format_text(warehouse)}"
+            )
+    if committed_block == warehouse:
+        return ""
+    return (
+        f"semantic_format: committed {_format_text(committed_block)}, "
+        f"warehouse {_format_text(warehouse)}"
+    )
+
+
+def _view_metadata_drift(
+    compared: frozenset[str], view: IntrospectedView, committed: CommittedModel | None
+) -> str:
+    """
+    Describe how a committed class's ``description=`` differs from the view's comment.
+
+    A ``description=`` the reader could not evaluate (already warned about) is not
+    compared.
+
+    Args:
+        compared: The metadata attribute names the engine introspects.
+        view: The introspected view.
+        committed: The parsed committed model, or None when the file declares no class for
+            the view (the field rows already report that).
+
+    Returns:
+        A human-readable description, or the empty string when nothing differs.
+    """
+    if committed is None or "description" not in compared - committed.unreadable:
+        return ""
+    committed_description = committed.description or ""
+    if committed_description == view.description:
+        return ""
+    return f"description: committed {committed_description!r}, warehouse {view.description!r}"
+
+
 def _metadata_annotation(field: IntrospectedField) -> str:
     """
     Resolve one field's annotation from warehouse metadata — the fallback route.
@@ -368,28 +488,27 @@ def _metadata_annotation(field: IntrospectedField) -> str:
 
 def _probe_view(
     engine: Engine, view: IntrospectedView
-) -> tuple[list[tuple[pyarrow.Schema, str]], str]:
+) -> tuple[tuple[pyarrow.Schema, str] | None, str]:
     """
-    Probe the view's result schema, one query per field group.
+    Probe the view's result schema with one query selecting every field.
 
-    Each schema is returned **paired with the route that produced it**. A view can need more
-    than one query — DuckDB cannot select facts and metrics in one ``semantic_view()`` call —
-    and a driver may answer one and refuse another, which is the ordinary Snowflake shape
-    (``ExecuteSchema`` for a parameter-free query, a refusal for a parameterized one). One
-    route carried across the loop would label every row with whatever the last query did.
+    The schema is returned **paired with the route that produced it**, which labels each row
+    the probe answers: a driver may answer with ``ExecuteSchema`` or with the zero-row
+    fallback, which is the ordinary Snowflake shape for a parameterized query.
 
     Args:
         engine: A live engine.
         view: The introspection result.
 
     Returns:
-        The probed ``(schema, route)`` pairs, and an error string when the probe was
-        unavailable (empty otherwise). A non-empty error means the caller must use the
-        metadata route and label every row with it.
+        The probed ``(schema, route)`` pair, or None for a view with no fields or a probe
+        that was unavailable, and an error string in the latter case (empty otherwise). A
+        non-empty error means the caller must use the metadata route and label every row
+        with it.
     """
-    from semolina.engines.sql import DuckDBSQLBuilder
-
-    probes: list[tuple[pyarrow.Schema, str]] = []
+    fields = _probe_fields(view)
+    if not fields:
+        return None, ""
     try:
         # Inside the try, not before it. Setting the probe up is part of the probe: a
         # catalogue column named `query` makes `SemanticViewMeta` reject the name, and an
@@ -398,25 +517,22 @@ def _probe_view(
         # escapes `_run_check`'s three narrow `except` clauses, and produces the traceback
         # the comment below says this design avoids.
         builder = engine.dialect.create_builder()
-        groups = _field_groups(view, split_facts=isinstance(builder, DuckDBSQLBuilder))
         model = _canonical_model(view)
+        sql, params = builder.build_select_with_params(_build_query(model, fields))
 
         with engine.connect() as conn:
             cursor = conn.cursor()
             try:
-                for group in groups:
-                    sql, params = builder.build_select_with_params(_build_query(model, group))
-                    probed = probe_schema(cursor, sql, params)
-                    probes.append((probed.schema, probed.route))
+                probed = probe_schema(cursor, sql, params)
             finally:
                 cursor.close()
     except Exception as e:  # noqa: BLE001 - any probe failure is a fallback, not a crash
         # Decision 3 makes metadata a *labelled* fallback rather than a failure mode. The
         # catch is broad on purpose: the caller's alternative is a traceback for a mode whose
         # whole job is to report, and the route on every row records that this happened.
-        return [], f"{type(e).__name__}: {e}"
+        return None, f"{type(e).__name__}: {e}"
 
-    return probes, ""
+    return (probed.schema, probed.route), ""
 
 
 _ANY_SPELLINGS = frozenset({_UNMAPPED_ANNOTATION, metric_annotation(_UNMAPPED_ANNOTATION)})
@@ -515,7 +631,8 @@ def check_view(engine: Engine, view_name: str, committed: CommittedModel | None)
             # False
     """
     view = engine.introspect(view_name)
-    probes, probe_error = _probe_view(engine, view)
+    compared = engine.introspected_metadata - view.unread_metadata
+    probe, probe_error = _probe_view(engine, view)
 
     committed_fields, renamed = (
         _match_renamed_fields(engine.dialect, view, committed.fields)
@@ -528,14 +645,13 @@ def check_view(engine: Engine, view_name: str, committed: CommittedModel | None)
         probed_annotation: str | None = None
         probe_detail = ""
         field_route = ROUTE_METADATA
-        # The route comes from the probe that *answered for this field*, not from the last
-        # one the loop ran. A two-group view can be answered by two different routes.
-        for schema, schema_route in probes:
+        # The route is the probe's own, and only on a row the probe answered.
+        if probe is not None:
+            schema, schema_route = probe
             resolved = _arrow_annotation(engine.dialect, field, schema)
             if resolved is not None:
                 probed_annotation, probe_detail = resolved
                 field_route = schema_route
-                break
 
         if probed_annotation is None:
             # No probed column for this field: fall back to metadata for this row alone and
@@ -554,7 +670,14 @@ def check_view(engine: Engine, view_name: str, committed: CommittedModel | None)
         model_detail = (
             ""
             if committed_field is None
-            else _non_annotation_drift(engine.dialect, field, committed_field)
+            else "; ".join(
+                d
+                for d in (
+                    _non_annotation_drift(engine.dialect, field, committed_field),
+                    _metadata_drift(compared, field, committed_field),
+                )
+                if d
+            )
         )
         rename_detail = (
             f"declared as {renamed[field.name]!r}, which reads the same column"
@@ -595,9 +718,11 @@ def check_view(engine: Engine, view_name: str, committed: CommittedModel | None)
             )
         )
 
+    view_detail = _view_metadata_drift(compared, view, committed)
     return ViewCheckReport(
         view_name=view_name,
         rows=rows,
-        has_drift=any(row.status == STATUS_DRIFT for row in rows),
+        has_drift=bool(view_detail) or any(row.status == STATUS_DRIFT for row in rows),
         probe_error=probe_error or None,
+        detail=view_detail,
     )

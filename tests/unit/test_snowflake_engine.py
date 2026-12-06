@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -79,6 +79,8 @@ def _patch_connect(engine: Any, cursor: Any) -> Any:
 def _show_columns_cursor(
     rows: list[tuple[Any, ...]],
     session: tuple[str | None, str | None] = ("SESSION_DB", "SESSION_SCHEMA"),
+    describe_rows: list[tuple[Any, ...]] | None = None,
+    tag_rows: list[tuple[str, str, str]] | None = None,
 ) -> MagicMock:
     """
     Build a mock ADBC cursor returning SHOW COLUMNS IN VIEW rows.
@@ -87,15 +89,42 @@ def _show_columns_cursor(
     comment) and ``.fetchall()`` returning the same row shape the existing
     Snowflake parser consumes. ``.fetchone()`` answers the
     ``SELECT CURRENT_DATABASE(), CURRENT_SCHEMA()`` that qualifies a name given
-    with fewer than three parts.
+    with fewer than three parts. A ``DESCRIBE SEMANTIC VIEW`` switches the cursor to
+    that statement's five columns and ``describe_rows`` (none by default), and the member
+    tags query returns ``tag_rows`` (none by default).
     """
     cursor = MagicMock(name="cursor")
-    cursor.description = [("column_name",), ("kind",), ("data_type",), ("comment",)]
-    cursor.fetchall.return_value = rows
+
+    def execute(sql: str) -> None:
+        if sql.startswith("DESCRIBE SEMANTIC VIEW"):
+            cursor.description = [
+                ("object_kind",),
+                ("object_name",),
+                ("parent_entity",),
+                ("property",),
+                ("property_value",),
+            ]
+            cursor.fetchall.return_value = describe_rows or []
+        elif sql.startswith("SELECT MEMBER"):
+            cursor.description = [("member",), ("tag_name",), ("tag_value",)]
+            cursor.fetchall.return_value = tag_rows or []
+        else:
+            cursor.description = [("column_name",), ("kind",), ("data_type",), ("comment",)]
+            cursor.fetchall.return_value = rows
+
+    cursor.execute.side_effect = execute
     cursor.fetchone.return_value = session
     cursor.__enter__ = MagicMock(return_value=cursor)
     cursor.__exit__ = MagicMock(return_value=False)
     return cursor
+
+
+def _show_sql(cursor: MagicMock) -> str:
+    """Return the one SHOW COLUMNS statement the cursor ran."""
+    (statement,) = [
+        c[0][0] for c in cursor.execute.call_args_list if c[0][0].startswith("SHOW COLUMNS")
+    ]
+    return statement
 
 
 class TestSnowflakeEngineIntrospect:
@@ -232,6 +261,232 @@ class TestSnowflakeEngineIntrospect:
 
         assert result.fields[0].description == "Total revenue"
 
+    def test_introspect_reads_synonyms_and_the_view_comment(self) -> None:
+        """
+        ``DESCRIBE SEMANTIC VIEW`` adds what ``SHOW COLUMNS`` lacks: synonyms, view comment.
+
+        Members are matched by their stored name, so a member that exists on two logical
+        tables, or one whose Python name differs from its column, still gets its own.
+        """
+        cursor = _show_columns_cursor(
+            [
+                ("REVENUE", "METRIC", json.dumps({"type": "FIXED", "scale": 0}), "Gross"),
+                ("country", "DIMENSION", json.dumps({"type": "TEXT"}), ""),
+                ("REGION", "DIMENSION", json.dumps({"type": "TEXT"}), ""),
+            ],
+            describe_rows=[
+                (None, None, None, "COMMENT", "Sales by country"),
+                ("TABLE", "SALES_DATA", None, "BASE_TABLE_NAME", "SALES_DATA"),
+                ("METRIC", "REVENUE", "SALES_DATA", "COMMENT", "Gross"),
+                ("METRIC", "REVENUE", "SALES_DATA", "SYNONYMS", '["sales","turnover"]'),
+                ("DIMENSION", "country", "SALES_DATA", "SYNONYMS", '["nation"]'),
+            ],
+        )
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            view = engine.introspect("sales_view")
+
+        assert view.description == "Sales by country"
+        synonyms = {f.name: f.synonyms for f in view.fields}
+        assert synonyms == {"revenue": ("sales", "turnover"), "country": ("nation",), "region": ()}
+        assert view.fields[0].description == "Gross"
+
+    _TAGGED_DESCRIBE: ClassVar[list[tuple[Any, ...]]] = [
+        ("TABLE", "SALES_DATA", None, "BASE_TABLE_NAME", "SALES_DATA"),
+        ("METRIC", "REVENUE", "SALES_DATA", "DATA_TYPE", "NUMBER(38,0)"),
+        ("DIMENSION", "COUNTRY", "SALES_DATA", "DATA_TYPE", "VARCHAR"),
+        ("DERIVED_METRIC", "MARGIN", None, "DATA_TYPE", "NUMBER(38,0)"),
+    ]
+    _TAGGED_SHOW: ClassVar[list[tuple[Any, ...]]] = [
+        ("REVENUE", "METRIC", json.dumps({"type": "FIXED", "scale": 0}), ""),
+        ("COUNTRY", "DIMENSION", json.dumps({"type": "TEXT"}), ""),
+        ("MARGIN", "DERIVED_METRIC", json.dumps({"type": "FIXED", "scale": 0}), ""),
+    ]
+
+    def test_introspect_reads_member_tags_into_label_and_semantic_format(self) -> None:
+        """``S_LAYER_KIND`` and ``S_LAYER_SPEC`` make the block; ``S_LAYER_LABEL`` the label."""
+        from s_layer_semantic_formats import from_compact_json
+
+        spec = '{"value":{"currency":"USD"}}'
+        cursor = _show_columns_cursor(
+            self._TAGGED_SHOW,
+            describe_rows=self._TAGGED_DESCRIBE,
+            tag_rows=[
+                ("REVENUE", "S_LAYER_KIND", "currency"),
+                ("REVENUE", "S_LAYER_SPEC", spec),
+                ("REVENUE", "S_LAYER_LABEL", "Revenue"),
+                ("COUNTRY", "S_LAYER_LABEL", "Country"),
+            ],
+        )
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            view = engine.introspect("sales_view")
+
+        fields = {f.name: f for f in view.fields}
+        assert fields["revenue"].semantic_format == from_compact_json("currency", spec)
+        assert fields["revenue"].label == "Revenue"
+        assert fields["country"].label == "Country"
+        assert fields["country"].semantic_format is None
+        assert fields["margin"].label is None
+
+    def test_introspect_reads_a_derived_metric_as_a_metric(self) -> None:
+        """
+        ``SHOW COLUMNS`` reports a view-level derived metric's kind as ``DERIVED_METRIC``.
+
+        It is queried like any metric, so it is one; a ``derived_metric`` role matches no
+        field class.
+        """
+        cursor = _show_columns_cursor(self._TAGGED_SHOW, describe_rows=self._TAGGED_DESCRIBE)
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            view = engine.introspect("sales_view")
+
+        assert {f.name: f.field_type for f in view.fields}["margin"] == "metric"
+
+    def test_introspect_reads_a_derived_metrics_tags(self) -> None:
+        cursor = _show_columns_cursor(
+            self._TAGGED_SHOW,
+            describe_rows=self._TAGGED_DESCRIBE,
+            tag_rows=[("MARGIN", "S_LAYER_KIND", "number")],
+        )
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            view = engine.introspect("sales_view")
+
+        margin = {f.name: f for f in view.fields}["margin"]
+        assert margin.semantic_format is not None
+        assert margin.semantic_format.normal_form()["value"]["kind"] == "number"
+
+    def test_introspect_reads_tags_one_member_at_a_time(self) -> None:
+        """
+        ``TAG_REFERENCES`` takes constants, so the query is one call per member.
+
+        A member names its logical table; a derived metric has none and is named on the
+        view. Only the member's own tags count: ``LEVEL = DOMAIN`` drops the ones it
+        inherits from the view or its table.
+        """
+        cursor = _show_columns_cursor(self._TAGGED_SHOW, describe_rows=self._TAGGED_DESCRIBE)
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            engine.introspect("sales_view")
+
+        (sql,) = [
+            c[0][0] for c in cursor.execute.call_args_list if c[0][0].startswith("SELECT MEMBER")
+        ]
+        view = '"SESSION_DB"."SESSION_SCHEMA"."SALES_VIEW"'
+        call = (
+            "SELECT '{member}' AS MEMBER, TAG_NAME, TAG_VALUE, LEVEL, DOMAIN"
+            ' FROM TABLE("SESSION_DB".INFORMATION_SCHEMA.TAG_REFERENCES('
+            "'{path}', '{domain}'))"
+        )
+        assert sql == (
+            "SELECT MEMBER, TAG_NAME, TAG_VALUE FROM ("
+            + " UNION ALL ".join(
+                [
+                    call.format(
+                        member="REVENUE",
+                        path=f'{view}!"SALES_DATA"."REVENUE"',
+                        domain="SEMANTIC METRIC",
+                    ),
+                    call.format(
+                        member="COUNTRY",
+                        path=f'{view}!"SALES_DATA"."COUNTRY"',
+                        domain="SEMANTIC DIMENSION",
+                    ),
+                    call.format(member="MARGIN", path=f'{view}!"MARGIN"', domain="SEMANTIC METRIC"),
+                ]
+            )
+            + ") WHERE LEVEL = DOMAIN"
+            " AND TAG_NAME IN ('S_LAYER_KIND', 'S_LAYER_LABEL', 'S_LAYER_SPEC')"
+        )
+
+    def test_introspect_reads_tags_from_a_session_database_with_a_dot_in_its_name(
+        self,
+    ) -> None:
+        """
+        The tag lookup names the session's database as one quoted part, dots and all.
+
+        ``CREATE DATABASE "my.db"`` is a legal name, and ``SHOW COLUMNS`` and ``DESCRIBE``
+        already read its views; the tag query must not cut it at the dot.
+        """
+        cursor = _show_columns_cursor(
+            self._TAGGED_SHOW, session=("my.db", "PUBLIC"), describe_rows=self._TAGGED_DESCRIBE
+        )
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            engine.introspect("sales_view")
+
+        (sql,) = [
+            c[0][0] for c in cursor.execute.call_args_list if c[0][0].startswith("SELECT MEMBER")
+        ]
+        assert ' FROM TABLE("my.db".INFORMATION_SCHEMA.TAG_REFERENCES(' in sql
+        assert ' FROM TABLE("my.INFORMATION_SCHEMA' not in sql
+
+    def test_introspect_reads_a_facts_tags_in_the_fact_domain(self) -> None:
+        """A fact's tags are looked up in ``SEMANTIC FACT`` and make a fact's block."""
+        cursor = _show_columns_cursor(
+            [("UNITS", "FACT", json.dumps({"type": "FIXED", "scale": 0}), "")],
+            describe_rows=[("FACT", "UNITS", "SALES_DATA", "DATA_TYPE", "NUMBER(38,0)")],
+            tag_rows=[("UNITS", "S_LAYER_KIND", "number")],
+        )
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            view = engine.introspect("sales_view")
+
+        (sql,) = [
+            c[0][0] for c in cursor.execute.call_args_list if c[0][0].startswith("SELECT MEMBER")
+        ]
+        assert """!"SALES_DATA"."UNITS"', 'SEMANTIC FACT'))""" in sql
+        (units,) = view.fields
+        assert units.field_type == "fact"
+        assert units.semantic_format is not None
+        assert units.semantic_format.normal_form()["value"]["kind"] == "number"
+
+    def test_introspect_escapes_a_quote_in_a_member_name(self) -> None:
+        """A member name is catalogue data inside a string literal, so its quote is doubled."""
+        cursor = _show_columns_cursor(
+            [("it's", "DIMENSION", json.dumps({"type": "TEXT"}), "")],
+            describe_rows=[("DIMENSION", "it's", "T", "DATA_TYPE", "VARCHAR")],
+        )
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            engine.introspect("sales_view")
+
+        (sql,) = [
+            c[0][0] for c in cursor.execute.call_args_list if c[0][0].startswith("SELECT MEMBER")
+        ]
+        assert "SELECT 'it''s' AS MEMBER" in sql
+        assert '!"T"."it\'\'s"\'' in sql
+
+    def test_introspect_runs_no_tag_query_for_a_view_without_members(self) -> None:
+        cursor = _show_columns_cursor([])
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor):
+            engine.introspect("sales_view")
+
+        assert not [c for c in cursor.execute.call_args_list if c[0][0].startswith("SELECT MEMBER")]
+
+    def test_introspect_refuses_tags_that_make_no_valid_block(self) -> None:
+        """The tags say what the values mean, so an unreadable one is an error."""
+        cursor = _show_columns_cursor(
+            self._TAGGED_SHOW,
+            describe_rows=self._TAGGED_DESCRIBE,
+            tag_rows=[("COUNTRY", "S_LAYER_KIND", "currency")],  # not a dimension kind
+        )
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor), pytest.raises(ValueError, match="'COUNTRY'"):
+            engine.introspect("sales_view")
+
+    def test_introspect_refuses_synonyms_that_are_not_a_json_list(self) -> None:
+        """A shape this reader does not know is an error, not a guess."""
+        cursor = _show_columns_cursor(
+            [("COUNTRY", "DIMENSION", json.dumps({"type": "TEXT"}), "")],
+            describe_rows=[("DIMENSION", "COUNTRY", "T", "SYNONYMS", "nation, land")],
+        )
+        engine = _make_snowflake_engine()
+        with _patch_connect(engine, cursor), pytest.raises(Exception, match="SYNONYMS"):
+            engine.introspect("sales_view")
+
     def test_introspect_executes_correct_sql(self) -> None:
         """Should execute SHOW COLUMNS IN VIEW on the quoted, folded name via the cursor."""
         cursor = _show_columns_cursor([])
@@ -239,7 +494,7 @@ class TestSnowflakeEngineIntrospect:
         with _patch_connect(engine, cursor):
             engine.introspect("my_sales_view")
 
-        executed_sql = cursor.execute.call_args[0][0]
+        executed_sql = _show_sql(cursor)
         assert "SHOW COLUMNS IN VIEW" in executed_sql
         assert executed_sql.endswith('."MY_SALES_VIEW"')
 
@@ -256,7 +511,7 @@ class TestSnowflakeEngineIntrospect:
         with _patch_connect(engine, cursor):
             engine.introspect("my_sales_view")
 
-        executed_sql = cursor.execute.call_args[0][0]
+        executed_sql = _show_sql(cursor)
         assert "SHOW COLUMNS IN VIEW" in executed_sql
         assert "IN SEMANTIC VIEW" not in executed_sql
         assert executed_sql.endswith('."MY_SALES_VIEW"')
@@ -299,6 +554,7 @@ class TestSnowflakeEngineIntrospect:
         assert executed == [
             "SELECT CURRENT_DATABASE(), CURRENT_SCHEMA()",
             'SHOW COLUMNS IN VIEW "SESSION_DB"."SESSION_SCHEMA"."SEM_ORDERS"',
+            'DESCRIBE SEMANTIC VIEW "SESSION_DB"."SESSION_SCHEMA"."SEM_ORDERS"',
         ]
 
     def test_introspect_qualifies_a_two_part_name_with_the_session_database(self) -> None:
@@ -308,7 +564,7 @@ class TestSnowflakeEngineIntrospect:
         with _patch_connect(engine, cursor):
             engine.introspect("dev.sem_orders")
 
-        executed_sql = cursor.execute.call_args[0][0]
+        executed_sql = _show_sql(cursor)
         assert executed_sql == 'SHOW COLUMNS IN VIEW "SESSION_DB"."DEV"."SEM_ORDERS"'
 
     def test_introspect_quotes_the_session_parts_it_fills_in(self) -> None:
@@ -324,7 +580,7 @@ class TestSnowflakeEngineIntrospect:
         with _patch_connect(engine, cursor):
             engine.introspect("sem_orders")
 
-        executed_sql = cursor.execute.call_args[0][0]
+        executed_sql = _show_sql(cursor)
         assert executed_sql == 'SHOW COLUMNS IN VIEW "my_db"."analytics-prod"."SEM_ORDERS"'
 
     def test_introspect_three_part_name_used_as_is(self) -> None:
@@ -335,7 +591,10 @@ class TestSnowflakeEngineIntrospect:
             engine.introspect("OTHER_DB.dev.sem_orders")
 
         executed = [c[0][0] for c in cursor.execute.call_args_list]
-        assert executed == ['SHOW COLUMNS IN VIEW "OTHER_DB"."DEV"."SEM_ORDERS"']
+        assert executed == [
+            'SHOW COLUMNS IN VIEW "OTHER_DB"."DEV"."SEM_ORDERS"',
+            'DESCRIBE SEMANTIC VIEW "OTHER_DB"."DEV"."SEM_ORDERS"',
+        ]
 
     def test_introspect_keeps_the_default_schema_shorthand(self) -> None:
         """
@@ -350,7 +609,10 @@ class TestSnowflakeEngineIntrospect:
             engine.introspect("my_db..sem_orders")
 
         executed = [c[0][0] for c in cursor.execute.call_args_list]
-        assert executed == ['SHOW COLUMNS IN VIEW "MY_DB".."SEM_ORDERS"']
+        assert executed == [
+            'SHOW COLUMNS IN VIEW "MY_DB".."SEM_ORDERS"',
+            'DESCRIBE SEMANTIC VIEW "MY_DB".."SEM_ORDERS"',
+        ]
 
     def test_introspect_quotes_a_name_that_needs_it(self) -> None:
         """
@@ -364,7 +626,7 @@ class TestSnowflakeEngineIntrospect:
         with _patch_connect(engine, cursor):
             engine.introspect('dev."Order Book"')
 
-        executed_sql = cursor.execute.call_args[0][0]
+        executed_sql = _show_sql(cursor)
         assert executed_sql == 'SHOW COLUMNS IN VIEW "my_db"."DEV"."Order Book"'
 
     @pytest.mark.parametrize("session", [(None, None), ("SESSION_DB", None)])
@@ -448,6 +710,40 @@ class TestSnowflakeEngineIntrospectErrors:
         engine = _make_snowflake_engine()
         with _patch_connect(engine, cursor), pytest.raises(SemolinaViewNotFoundError):
             engine.introspect("nonexistent_view")
+
+    def test_a_refused_tag_lookup_is_not_reported_as_a_missing_view(self) -> None:
+        """
+        ``SHOW`` and ``DESCRIBE`` found the view, so a refused tag lookup says so.
+
+        A role that can describe the view but not read its tags would otherwise be told the
+        view does not exist.
+        """
+        pytest.importorskip("adbc_driver_manager")
+        from adbc_driver_manager import AdbcStatusCode, ProgrammingError
+
+        from semolina.exceptions import SemolinaIntrospectionError
+
+        cursor = _show_columns_cursor(
+            TestSnowflakeEngineIntrospect._TAGGED_SHOW,
+            describe_rows=TestSnowflakeEngineIntrospect._TAGGED_DESCRIBE,
+        )
+        execute = cursor.execute.side_effect
+
+        def refuse_tags(sql: str) -> None:
+            if sql.startswith("SELECT MEMBER"):
+                raise ProgrammingError(
+                    "Insufficient privileges", status_code=AdbcStatusCode.UNKNOWN
+                )
+            execute(sql)
+
+        cursor.execute.side_effect = refuse_tags
+        engine = _make_snowflake_engine()
+        with (
+            _patch_connect(engine, cursor),
+            pytest.raises(SemolinaIntrospectionError, match="S_LAYER tags") as raised,
+        ):
+            engine.introspect("sales_view")
+        assert "Insufficient privileges" in str(raised.value)
 
     @pytest.mark.parametrize(
         ("error_class", "expected"),

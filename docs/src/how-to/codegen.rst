@@ -114,10 +114,12 @@ Use ``--backend`` (or ``-b``):
      - Introspects via
    * - ``snowflake``
      - Snowflake semantic views
-     - ``SHOW COLUMNS IN VIEW``
+     - ``SHOW COLUMNS IN VIEW``, then ``DESCRIBE SEMANTIC VIEW`` and one
+       ``TAG_REFERENCES`` query for the metadata
    * - ``databricks``
      - Databricks metric views
-     - ``DESCRIBE TABLE EXTENDED AS JSON``
+     - ``DESCRIBE TABLE EXTENDED AS JSON``, then the catalog's
+       ``information_schema.column_tags``
    * - ``duckdb``
      - DuckDB semantic views
      - ``DESCRIBE SEMANTIC VIEW``
@@ -172,6 +174,26 @@ passes them to ``super().__init__(pool=..., dialect=...)``. Its ``introspect()``
                    ),
                ],
            )
+
+An ``IntrospectedField`` can also carry ``description``, ``label``, ``synonyms`` and
+``semantic_format``, which codegen writes as the field's arguments, and an ``IntrospectedView`` a
+``description`` for the class. ``--check`` compares only the ones your engine lists in
+:py:attr:`~semolina.engines.base.Engine.introspected_metadata`, which is empty by
+default, so declare what your ``introspect()`` fills:
+
+.. code-block:: python
+
+   class CatalogueEngine(Engine):
+       introspected_metadata = frozenset(
+           {"description", "synonyms"}
+       )
+
+If your backend can hold some of that metadata on one view but not on another, set the
+names it couldn't read on that view's
+:py:attr:`IntrospectedView.unread_metadata
+<semolina.introspection.IntrospectedView.unread_metadata>`. ``--check`` leaves those out
+for that view only, so a ``label=`` written by hand isn't reported as drift where the
+warehouse has nowhere to keep it.
 
 Save that as ``my_engines.py`` and pass ``--backend my_engines.CatalogueEngine``. Codegen
 adds the working directory to the end of ``sys.path`` before importing it, so a module
@@ -357,6 +379,8 @@ Understand the generated output
 
       .. code-block:: python
 
+         import decimal
+
          from semolina import Dimension, Fact, Metric, SemanticView
 
 
@@ -364,8 +388,21 @@ Understand the generated output
              unit_price = Fact[int]()
              country = Dimension[str]()
              region = Dimension[str]()
-             revenue = Metric[int | None]()
-             cost = Metric[int | None]()
+             # HUGEINT
+             revenue = Metric[decimal.Decimal | None]()
+             # HUGEINT
+             cost = Metric[decimal.Decimal | None]()
+
+      DuckDB types a ``SUM`` over an ``INTEGER`` column as ``HUGEINT``, a 128-bit integer
+      with no Python ``int`` counterpart in Arrow, so it arrives as a ``decimal.Decimal``
+      and codegen notes the source type above the field. Cast the sum in the view, as in
+      ``CAST(SUM(s.revenue) AS BIGINT)``, if you want an ``int``.
+
+These views carry no comments or synonyms, so each field is a bare constructor call. Where
+the warehouse records a comment, synonyms, a display name or ``S_LAYER_*`` tags, codegen
+writes them as the field's ``description=``, ``synonyms=``, ``label=`` and
+``semantic_format=`` arguments, one per line, and the view's own comment as the class's
+``description=``. :ref:`howto-models-metadata` lists what each backend records.
 
 Every column gets a concrete field type. Codegen reads the role each backend
 records for the column and emits the matching :py:class:`~semolina.fields.Metric`,
@@ -512,17 +549,18 @@ The run writes nothing to stdout. One table per view goes to stderr:
    │ unit_price │ int               │ int               │ execute-schema │ match  │
    │ country    │ str               │ str               │ execute-schema │ match  │
    │ region     │ str               │ str               │ execute-schema │ match  │
-   │ revenue    │ decimal.Decimal | │ int | None        │ execute-schema │ drift  │
-   │            │ None              │                   │                │        │
-   │ cost       │ int | None        │ int | None        │ execute-schema │ match  │
+   │ revenue    │ int | None        │ decimal.Decimal | │ execute-schema │ drift  │
+   │            │                   │ None              │                │        │
+   │ cost       │ decimal.Decimal | │ decimal.Decimal | │ execute-schema │ match  │
+   │            │ None              │ None              │                │        │
    └────────────┴───────────────────┴───────────────────┴────────────────┴────────┘
 
 The comparison is per field, and the right-hand side is the **result schema** of a
 query against the view: the types the warehouse says it would return. It is not a
 regenerated model diffed against yours, so reformatting your file, reordering fields,
 or renaming the class changes nothing. A row moves to ``drift`` when its annotation names
-a different type, when the field's role or column changed (see `Read the Detail lines`_),
-or when the field is declared on one side only.
+a different type, when the field's role, column or metadata changed (see
+`Read the Detail lines`_), or when the field is declared on one side only.
 
 No row of your data is fetched. The check reads the view's catalogue entry and asks
 the warehouse to type a query, which is why it is cheap enough to put in CI.
@@ -557,27 +595,40 @@ it can only ever agree with itself. That's why a probe that failed makes the run
 but carried no column for one field doesn't change the exit code on its own; the note
 names the fields that fell back, so you can see which rows to distrust.
 
-A view that needs more than one query gets a route per query, not one for the run:
-DuckDB cannot select facts and metrics in a single ``semantic_view()`` call, and a
-driver is free to answer one query and refuse the other.
+The probe is one query that selects every field in the view, the facts with the metrics.
+On DuckDB that query needs version 0.18.0 or later of the ``semantic_views`` extension, as
+any query selecting a fact beside a metric does.
 
 Read the Detail lines
 ~~~~~~~~~~~~~~~~~~~~~
 
-Two kinds of drift do not show up in the ``Committed`` and ``Probed`` columns, because
+Some drift does not show up in the ``Committed`` and ``Probed`` columns, because
 both sides still read the same annotation:
 
 - the field's **role** changed. A ``Metric`` committed as a ``Dimension`` lands in the
   wrong ``semantic_view()`` clause.
 - the field's **column** changed. A ``source=`` naming a column the warehouse has since
   renamed makes every query select something that is not there.
+- the field's **metadata** changed. Its ``description=``, ``label=``, ``synonyms=`` or
+  ``semantic_format=`` no longer match what the warehouse records (see
+  :ref:`howto-models-metadata`).
 
-Both move the row to ``drift`` and print a line under the table naming what moved:
+Each moves the row to ``drift`` and prints a line under the table naming what moved:
 
 .. code-block:: text
 
    Detail: revenue: role: committed Dimension, warehouse Metric
    Detail: country: column: committed 'OLD_NAME', warehouse 'NEW_NAME'
+   Detail: revenue: synonyms: committed ('sales',), warehouse ('sales', 'turnover')
+
+Only what the backend records is compared (see :ref:`howto-models-metadata`). On DuckDB,
+labels and formats are read from member tags, which need ``semantic_views`` 0.17.0 or
+later. Before 0.17.0 the extension can't store tags, so a ``label=`` or
+``semantic_format=`` you added there is never drift. From 0.17.0 it is drift when the
+view's tags don't hold it. Formats compare by meaning rather than by spelling. Synonyms compare
+as a set, so their order doesn't matter. The model's own ``description=`` is compared
+with the view's comment, and a difference prints as ``Detail: (view): description: ...``
+and makes the run exit ``5`` even when every row matches.
 
 The column comparison is on the name the query will use, so adding
 ``source="COUNTRY"`` to a field the dialect already resolves to ``COUNTRY`` is not drift.
@@ -602,6 +653,11 @@ name through the file's own imports:
 - ``view=`` can name a string constant, in the same file or imported from another module.
 - Fields inherited from a base class count as the subclass's own, whether the base sits
   in the same file or in another module of your project.
+- Metadata arguments (``label=``, ``description=``, ``synonyms=``,
+  ``semantic_format=``, and the class's ``description=``) are read as literal values or,
+  for a string, as a constant by name. A list or set of synonyms reads the same as a
+  tuple. An argument the reader can't evaluate, such as a function call, is named in a
+  warning and left out of the comparison.
 - An attribute you renamed reads the same column if its ``source=`` says so:
   ``sales_region = Dimension[str](source="region")`` answers for the warehouse's
   ``region``, and a ``Detail`` line names the attribute.
@@ -630,7 +686,8 @@ the line and the statement:
 A field skipped that way reads as absent, so the warning tells you why its row drifted.
 Warnings cover a field declared inside an ``if`` block or a tuple assignment, a
 constructor whose name doesn't resolve to ``Metric``, ``Dimension`` or ``Fact``, a
-``source=`` or ``view=`` that isn't a string, and a base class that can't be found.
+``source=`` or ``view=`` that isn't a string, a metadata argument the reader can't
+evaluate, and a base class that can't be found.
 
 Know what ``--check`` does not catch
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -654,7 +711,8 @@ These are deliberate limits rather than bugs:
 Interpret the exit code
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-``0`` means every annotation matched. ``5`` means at least one drifted. ``6`` means the
+``0`` means every field matched. ``5`` means at least one drifted: an annotation, a
+role, a column or a metadata argument, or the model's own ``description=``. ``6`` means the
 result-schema probe failed for a view and its rows fell back to the catalogue, so treat
 the run as not checked. ``6`` wins over ``5``; when another view's probe did run and
 found drift, stderr names that view so the drift isn't lost. A committed file that
@@ -706,8 +764,10 @@ Exit codes
      - Success -- model class written to stdout or to the ``--output`` file
    * - ``1``
      - Unexpected error (see stderr for details), including an unparseable
-       committed file, generated source that does not parse, or an installed ruff
-       that fails on it. Nothing is written to stdout
+       committed file, generated source that does not parse, an installed ruff
+       that fails on it, or ``S_LAYER_*`` tags or a Databricks ``format`` that don't
+       make a valid format for their member (see :ref:`howto-models-metadata`).
+       Nothing is written to stdout
    * - ``2``
      - Invalid option -- an unrecognized or omitted ``--backend``, connection
        config that could not be assembled (the message names the fields, never
@@ -727,10 +787,12 @@ Exit codes
        (:py:exc:`~semolina.exceptions.SemolinaConnectionError`). Credentials that are
        missing altogether exit ``2``
    * - ``5``
-     - Annotation drift -- a committed model no longer matches the result schema
+     - Drift -- a committed model no longer matches the warehouse: an annotation, a
+       role, a column or a metadata argument (see `Read the Detail lines`_)
    * - ``6``
      - The warehouse was reached but could not describe a view, for example because a
-       column its definition reads has been dropped
+       column its definition reads has been dropped, or it refused the lookup of the
+       view's ``S_LAYER_*`` tags
        (:py:exc:`~semolina.exceptions.SemolinaIntrospectionError`), or a custom engine
        let a raw driver error through. ``codegen-dto`` uses the same code. Under
        ``--check``, also: the result-schema probe failed and at least one row was

@@ -1455,6 +1455,96 @@ def to_sql_where(predicate: object, dialect: str) -> str:
     return where[0].removeprefix("WHERE ")
 
 
+class Dated(SemanticView, view="orders"):
+    """A model with temporal dimensions, for the Snowflake temporal-binding tests."""
+
+    revenue = Metric()
+    ordered_on = Dimension()
+    ordered_at = Dimension()
+    country = Dimension()
+
+
+class TestSnowflakeInlinesTemporalValues:
+    """
+    Snowflake writes date, timestamp and time values as literals and binds the rest.
+
+    The Snowflake ADBC driver refuses a temporal bind parameter (``NOT_IMPLEMENTED:
+    Unsupported bind param type date32``, and the same for ``timestamp[us]``), so a filter
+    on a date column failed at execute time while ``to_sql()`` showed working SQL.
+    """
+
+    @pytest.mark.parametrize(
+        ("value", "literal"),
+        [
+            (datetime.date(2024, 4, 1), "DATE '2024-04-01'"),
+            (datetime.datetime(2024, 4, 1, 12, 30), "TIMESTAMP '2024-04-01T12:30:00'"),
+            (
+                datetime.datetime(2024, 4, 1, 12, 30, tzinfo=datetime.UTC),
+                "'2024-04-01T12:30:00Z'::TIMESTAMP_TZ",
+            ),
+            (datetime.time(17, 45), "TIME '17:45:00'"),
+        ],
+    )
+    def test_a_temporal_value_is_inlined(self, value: object, literal: str):
+        """The literal ``to_sql()`` shows is the SQL that runs, with nothing bound for it."""
+        query = Dated.query().metrics(Dated.revenue).where(Dated.ordered_on >= value)
+        sql, params = SnowflakeDialect().create_builder().build_select_with_params(query)
+        assert sql == (
+            f'SELECT AGG("REVENUE") AS "revenue"\nFROM "ORDERS"\nWHERE "ORDERED_ON" >= {literal}'
+        )
+        assert params == []
+
+    def test_other_values_beside_it_still_bind_in_order(self):
+        """Only the temporal values leave the parameter list; the rest keep their slots."""
+        query = (
+            Dated.query()
+            .metrics(Dated.revenue)
+            .where(
+                Dated.country == "US",
+                Dated.ordered_on.between(datetime.date(2024, 1, 1), datetime.date(2024, 3, 31)),
+                Dated.country.in_(["CA", "MX"]),
+                Dated.revenue > 10,
+            )
+        )
+        sql, params = SnowflakeDialect().create_builder().build_select_with_params(query)
+        assert sql == (
+            'SELECT AGG("REVENUE") AS "revenue"\n'
+            'FROM "ORDERS"\n'
+            'WHERE (("COUNTRY" = ? AND "ORDERED_ON" BETWEEN DATE \'2024-01-01\' AND '
+            "DATE '2024-03-31') AND \"COUNTRY\" IN (?, ?))\n"
+            'HAVING AGG("REVENUE") > ?'
+        )
+        assert params == ["US", "CA", "MX", 10]
+
+    def test_a_time_with_a_time_zone_is_refused_while_building(self):
+        """
+        It has no Snowflake literal and the driver cannot bind it, so it fails before execute.
+
+        The error names the value, where a bound one would fail inside the driver.
+        """
+        query = (
+            Dated.query()
+            .metrics(Dated.revenue)
+            .where(Dated.ordered_at == datetime.time(9, 0, tzinfo=datetime.UTC))
+        )
+        with pytest.raises(ValueError, match="time with a time zone"):
+            SnowflakeDialect().create_builder().build_select_with_params(query)
+
+    @pytest.mark.parametrize("dialect", ["databricks", "duckdb"])
+    def test_other_dialects_are_unchanged(self, dialect: str):
+        """Databricks still binds a date; DuckDB still renders it into ``where_clause``."""
+        query = (
+            Dated.query()
+            .metrics(Dated.revenue)
+            .where(Dated.ordered_on >= datetime.date(2024, 4, 1))
+        )
+        _sql, params = resolve_dialect(dialect).create_builder().build_select_with_params(query)
+        if dialect == "databricks":
+            assert params == [datetime.date(2024, 4, 1)]
+        else:
+            assert params == ["\"ordered_on\" >= DATE '2024-04-01'"]
+
+
 class TestToSqlRendersEachDialectsLiterals:
     """
     ``to_sql()`` renders values as the chosen dialect's SQL literals, so its output runs.
@@ -1823,14 +1913,18 @@ class TestDuckDBSQLBuilder:
         assert params == []
 
     def test_facts_and_dimensions_query(self):
-        """Dimensions + facts are projected in the order they were selected."""
+        """
+        Dimensions + facts are all requested as dimensions, projected in selection order.
+
+        ``semantic_views`` 0.18.0 refuses ``facts`` beside ``dimensions`` in one call. A fact
+        listed in ``dimensions`` is grouped on, matching the other dialects' ``GROUP BY ALL``.
+        """
         query = Sales.query().dimensions(Sales.country, Sales.unit_price)
         builder = DuckDBSQLBuilder(DuckDBDialect())
         sql, params = builder.build_select_with_params(query)
         assert sql == (
-            'SELECT DISTINCT "country" AS "country", "unit_price" AS "unit_price"\n'
-            "FROM semantic_view('sales_view', "
-            "dimensions := ['country'], facts := ['unit_price'])"
+            'SELECT "country" AS "country", "unit_price" AS "unit_price"\n'
+            "FROM semantic_view('sales_view', dimensions := ['country', 'unit_price'])"
         )
         assert params == []
 
@@ -1849,12 +1943,34 @@ class TestDuckDBSQLBuilder:
             "metrics := ['net_revenue'])"
         )
 
-    def test_facts_and_metrics_raises(self):
-        """ValueError when both facts and metrics are present."""
+    def test_a_fact_beside_a_metric_is_listed_under_dimensions(self):
+        """
+        A fact and a metric go into one call, the fact under ``dimensions``.
+
+        Since ``semantic_views`` 0.18.0 a fact listed under ``dimensions`` groups the metric,
+        as ``GROUP BY ALL`` does on the other dialects. The metric already groups the rows,
+        so no ``DISTINCT``.
+        """
         query = Sales.query().metrics(Sales.revenue).dimensions(Sales.unit_price)
-        builder = DuckDBSQLBuilder(DuckDBDialect())
-        with pytest.raises(ValueError, match="combining facts and metrics"):
-            builder.build_select_with_params(query)
+        sql, params = DuckDBSQLBuilder(DuckDBDialect()).build_select_with_params(query)
+        assert sql == (
+            'SELECT "revenue" AS "revenue", "unit_price" AS "unit_price"\n'
+            "FROM semantic_view('sales_view', dimensions := ['unit_price'], "
+            "metrics := ['revenue'])"
+        )
+        assert params == []
+
+    def test_a_fact_a_dimension_and_a_metric_are_listed_in_one_call(self):
+        """The fact follows the dimensions in ``dimensions``, and the metric is grouped by both."""
+        query = Sales.query().metrics(Sales.revenue).dimensions(Sales.unit_price, Sales.country)
+        sql, params = DuckDBSQLBuilder(DuckDBDialect()).build_select_with_params(query)
+        assert sql == (
+            'SELECT "revenue" AS "revenue", "unit_price" AS "unit_price", '
+            '"country" AS "country"\n'
+            "FROM semantic_view('sales_view', dimensions := ['country', 'unit_price'], "
+            "metrics := ['revenue'])"
+        )
+        assert params == []
 
     def test_where_clause(self):
         """A dimension filter goes into the call as one bound ``where_clause`` string."""
@@ -2030,11 +2146,23 @@ class TestDuckDBSQLBuilder:
         )
         assert params == [100]
 
-    def test_a_metric_filter_on_a_facts_query_is_refused(self):
-        """A metric filter needs the metric, and facts and metrics cannot be combined."""
+    def test_a_metric_filter_on_a_facts_query_groups_on_the_fact(self):
+        """
+        A metric filter requests the metric, so the fact moves under ``dimensions``.
+
+        The metric is requested but not projected, and the outer ``WHERE`` filters the
+        groups, as ``HAVING`` does on Snowflake. Grouping already gives each fact value once,
+        so no ``DISTINCT``.
+        """
         query = Sales.query().dimensions(Sales.unit_price).where(Sales.revenue > 100)
-        with pytest.raises(ValueError, match="combining facts and metrics"):
-            DuckDBSQLBuilder(DuckDBDialect()).build_select_with_params(query)
+        sql, params = DuckDBSQLBuilder(DuckDBDialect()).build_select_with_params(query)
+        assert sql == (
+            'SELECT "unit_price" AS "unit_price"\n'
+            "FROM semantic_view('sales_view', dimensions := ['unit_price'], "
+            "metrics := ['revenue'])\n"
+            'WHERE "revenue" > ?'
+        )
+        assert params == [100]
 
     def test_order_by_metric_no_agg_wrap(self):
         """ORDER BY uses plain quoted identifier for metrics (no AGG/MEASURE)."""

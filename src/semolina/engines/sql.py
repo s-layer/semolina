@@ -18,6 +18,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from semolina import dialect as _dialect
+from semolina.fields import DATE_GRAINS
 from semolina.filters import (
     And,
     Between,
@@ -45,6 +46,8 @@ from semolina.filters import (
 if TYPE_CHECKING:
     # Only for annotations: a runtime ``Dialect`` here would shadow the module
     # ``__getattr__`` that keeps the old ``engines.sql.Dialect`` name working.
+    from collections.abc import Callable
+
     from semolina.dialect import Dialect
     from semolina.query import Query
 
@@ -332,6 +335,23 @@ class SQLDialect(ABC):
     assumption; the backends how-to tells users to leave it off.
     """
 
+    def binds(self, value: Any) -> bool:  # noqa: ARG002
+        """
+        Say whether the driver accepts ``value`` as a bound parameter.
+
+        Consulted for each filter value when :attr:`supports_parameterized_queries` is
+        ``True``: a value the driver refuses is written into the SQL with
+        :meth:`render_literal` instead, and the others stay bound. The default binds
+        everything.
+
+        Args:
+            value: A filter value.
+
+        Returns:
+            ``True`` to bind it, ``False`` to inline its literal.
+        """
+        return True
+
     def render_literal(self, value: Any) -> str:
         """
         Render a Python value as a safe SQL literal (standard SQL escaping).
@@ -496,6 +516,29 @@ class SQLDialect(ABC):
         """
         pass
 
+    def truncate_to_grain(self, column: str, unit: str) -> str:
+        """
+        Return the expression that truncates a date or timestamp column to a time grain.
+
+        The result is the start of the period. A grain of a day or coarser is cast to
+        ``DATE``, so the column has one type on every backend: Snowflake returns a ``DATE``
+        for a ``DATE`` input while Databricks and DuckDB return a ``TIMESTAMP``. Finer grains
+        stay timestamps. ``DATE_TRUNC('week', ...)`` starts weeks on Monday on Databricks
+        and DuckDB; Snowflake overrides this method because its week depends on a session
+        parameter.
+
+        Args:
+            column: The quoted column (or other SQL expression) to truncate.
+            unit: One of :data:`semolina.fields.GRAINS`.
+
+        Returns:
+            A SQL expression.
+        """
+        truncated = f"DATE_TRUNC('{unit}', {column})"
+        if unit in DATE_GRAINS:
+            return f"CAST({truncated} AS DATE)"
+        return truncated
+
     @abstractmethod
     def normalize_identifier(self, name: str) -> str:
         """
@@ -623,11 +666,29 @@ class SnowflakeDialect(SQLDialect):
         """Return ? placeholder for the Snowflake ADBC driver (qmark paramstyle)."""
         return "?"
 
+    def binds(self, value: Any) -> bool:
+        """
+        Refuse to bind a date, datetime or time: the Snowflake ADBC driver rejects them.
+
+        It fails such a parameter at execute time with ``NOT_IMPLEMENTED: Unsupported bind
+        param type date32`` (``timestamp[us]``, ``time64[us]`` likewise), so these values
+        are written as the literals :meth:`render_literal` gives, which ``to_sql()`` already
+        shows.
+
+        Args:
+            value: A filter value.
+
+        Returns:
+            ``False`` for a ``datetime.date``, ``datetime.datetime`` or ``datetime.time``.
+        """
+        return not isinstance(value, datetime.date | datetime.time)
+
     def render_literal(self, value: Any) -> str:
         r"""
         Render a Python value as a Snowflake SQL literal.
 
-        Snowflake binds its values, so this renders only what ``to_sql()`` shows. A Snowflake
+        Snowflake binds most values, so this renders what ``to_sql()`` shows and the date,
+        timestamp and time values :meth:`binds` refuses. A Snowflake
         single-quoted string reads the backslash as an escape, so a string's backslashes are
         doubled before the standard rendering doubles its quotes: ``a\b`` is ``'a\\b'``.
 
@@ -689,6 +750,27 @@ class SnowflakeDialect(SQLDialect):
                 'revenue' -> 'AGG("revenue")'
         """
         return f"AGG({self.quote_identifier(field_name)})"
+
+    def truncate_to_grain(self, column: str, unit: str) -> str:
+        """
+        Truncate to a grain, with weeks that start on Monday whatever ``WEEK_START`` says.
+
+        Snowflake's ``DATE_TRUNC('week', ...)`` starts the week on the day the
+        ``WEEK_START`` session parameter names, so it would differ between accounts and
+        from the other backends. ``DAYOFWEEKISO`` ignores the parameter (Monday is 1), so
+        stepping back to the Monday gives the ISO week start everywhere. Other grains use
+        :meth:`SQLDialect.truncate_to_grain`.
+
+        Args:
+            column: The quoted column to truncate.
+            unit: One of :data:`semolina.fields.GRAINS`.
+
+        Returns:
+            A SQL expression.
+        """
+        if unit == "week":
+            return f"DATEADD('day', 1 - DAYOFWEEKISO({column}), CAST({column} AS DATE))"
+        return super().truncate_to_grain(column, unit)
 
     def normalize_identifier(self, name: str) -> str:
         """
@@ -857,6 +939,35 @@ class DatabricksDialect(SQLDialect):
                 'revenue' -> 'MEASURE(`revenue`)'
         """
         return f"MEASURE({self.quote_identifier(field_name)})"
+
+    def truncate_to_grain(self, column: str, unit: str) -> str:
+        """
+        Truncate to a grain, keeping a sub-day grain's timestamp type.
+
+        Databricks' ``DATE_TRUNC`` returns a ``TIMESTAMP`` even for a ``TIMESTAMP_NTZ``
+        column, which turns a naive value into one in the session time zone. An hour,
+        minute or second grain instead subtracts the part below the grain as an interval,
+        and a timestamp minus an interval keeps the timestamp's type. Day and coarser
+        grains use :meth:`SQLDialect.truncate_to_grain`, since the cast to ``DATE`` drops
+        the time zone anyway.
+
+        Args:
+            column: The quoted column to truncate.
+            unit: One of :data:`semolina.fields.GRAINS`.
+
+        Returns:
+            A SQL expression.
+        """
+        seconds = f"EXTRACT(SECOND FROM {column})"
+        if unit == "hour":
+            interval = f"0, 0, EXTRACT(MINUTE FROM {column}), {seconds}"
+        elif unit == "minute":
+            interval = f"0, 0, 0, {seconds}"
+        elif unit == "second":
+            interval = f"0, 0, 0, MOD({seconds}, 1)"
+        else:
+            return super().truncate_to_grain(column, unit)
+        return f"({column} - MAKE_DT_INTERVAL({interval}))"
 
     def normalize_identifier(self, name: str) -> str:
         """
@@ -1059,6 +1170,26 @@ class SQLBuilder:
         if field.source is not None:
             return field.source
         return self.dialect.normalize_identifier(field.name)
+
+    def _dimension_expression(self, field: Any) -> str:
+        """
+        Return the SQL a selected dimension or fact is computed by.
+
+        The quoted column, or for a :class:`~semolina.fields.GrainedDimension` its base
+        column truncated by :meth:`SQLDialect.truncate_to_grain`.
+
+        Args:
+            field: A selected dimension or fact.
+
+        Returns:
+            A SQL expression.
+        """
+        from semolina.fields import GrainedDimension
+
+        if isinstance(field, GrainedDimension):
+            column = self.dialect.quote_identifier(self._resolve_col_name(field.base))
+            return self.dialect.truncate_to_grain(column, field.unit)
+        return self.dialect.quote_identifier(self._resolve_col_name(field))
 
     def _identifier_key(self, quoted: str) -> str:
         """
@@ -1273,8 +1404,9 @@ class SQLBuilder:
             query: Query object to convert to SQL
 
         Returns:
-            Tuple of (sql_template, params_list). The sql_template contains
-            dialect-specific placeholders ('?') instead of literal values.
+            Tuple of (sql_template, params_list). The sql_template has the dialect's
+            placeholder ('?') for each bound value, and the literal for each value
+            :meth:`SQLDialect.binds` refuses, such as a date on Snowflake.
 
         Raises:
             ValueError: If ``order_by()`` names a dimension or fact the query does not select.
@@ -1282,7 +1414,7 @@ class SQLBuilder:
         sql, params = self._build_template(query)
         if not self.dialect.supports_parameterized_queries:
             return self._render_literal_sql(sql, params), []
-        return sql.replace(_SLOT, self.dialect.placeholder), params
+        return self._fill_slots(sql, params, inline=lambda value: not self.dialect.binds(value))
 
     def _build_template(self, query: Query) -> tuple[str, list[Any]]:
         """
@@ -1390,6 +1522,25 @@ class SQLBuilder:
         Raises:
             ValueError: If the placeholder count does not match ``len(params)``.
         """
+        return self._fill_slots(sql_template, params, inline=lambda _value: True)[0]
+
+    def _fill_slots(
+        self, sql_template: str, params: list[Any], *, inline: Callable[[Any], bool]
+    ) -> tuple[str, list[Any]]:
+        """
+        Fill each ``_SLOT`` once: with a value's literal, or with a placeholder that binds it.
+
+        Args:
+            sql_template: SQL string with one ``_SLOT`` per value.
+            params: Parameter values, in slot order.
+            inline: Says whether a value is written as its literal rather than bound.
+
+        Returns:
+            The SQL, and the values left to bind, in placeholder order.
+
+        Raises:
+            ValueError: If the slot count does not match ``len(params)``.
+        """
         segments = sql_template.split(_SLOT)
         placeholder_count = len(segments) - 1
         if placeholder_count != len(params):
@@ -1399,10 +1550,15 @@ class SQLBuilder:
             )
             raise ValueError(msg)
         out = [segments[0]]
+        bound: list[Any] = []
         for segment, param in zip(segments[1:], params, strict=True):
-            out.append(self.dialect.render_literal(param))
+            if inline(param):
+                out.append(self.dialect.render_literal(param))
+            else:
+                out.append(self.dialect.placeholder)
+                bound.append(param)
             out.append(segment)
-        return "".join(out)
+        return "".join(out), bound
 
     def render_inline(self, sql_template: str, params: list[Any]) -> str:
         """
@@ -1494,11 +1650,9 @@ class SQLBuilder:
             wrapped = self.dialect.wrap_metric(col_name)
             select_items.append(f"{wrapped} AS {self._field_alias(metric)}")
 
-        # Add dimensions and facts (quoted identifiers)
+        # Add dimensions and facts (quoted identifiers), a truncated dimension as its expression
         for dim in query.selected_dimensions:
-            col_name = self._resolve_col_name(dim)
-            quoted = self.dialect.quote_identifier(col_name)
-            select_items.append(f"{quoted} AS {self._field_alias(dim)}")
+            select_items.append(f"{self._dimension_expression(dim)} AS {self._field_alias(dim)}")
 
         return "SELECT " + ", ".join(select_items)
 
@@ -1611,7 +1765,7 @@ class SQLBuilder:
         Returns:
             ORDER BY clause (e.g., 'ORDER BY "revenue" DESC NULLS FIRST')
         """
-        from semolina.fields import Metric, OrderTerm
+        from semolina.fields import GrainedDimension, Metric, OrderTerm
 
         # By name: Field.__eq__ builds a filter, so `field in query.selected_metrics` is always
         # true.
@@ -1619,6 +1773,9 @@ class SQLBuilder:
         aliases = self._select_aliases(query)
 
         def _quote_field(field: Any) -> str:
+            if isinstance(field, GrainedDimension):
+                # Selected (unselected dimensions are refused first), so its alias names it.
+                return self._field_alias(field)
             col_name = self._resolve_col_name(field)
             if not isinstance(field, Metric):
                 return self._order_by_column(field, col_name, aliases)
@@ -1863,9 +2020,8 @@ class DuckDBSQLBuilder(SQLBuilder):
       requesting it changes no grain.
 
     Note:
-        The ``facts`` and ``metrics`` parameters cannot be combined in the
-        same ``semantic_view()`` call. This builder raises ``ValueError``
-        if both are present.
+        A fact selected beside a dimension or a metric is listed under ``dimensions``, which
+        ``semantic_views`` 0.18.0 and later group on. Only a fact-only query uses ``facts``.
     """
 
     def _build_template(self, query: Query) -> tuple[str, list[Any]]:
@@ -1885,11 +2041,10 @@ class DuckDBSQLBuilder(SQLBuilder):
             one, is the first parameter, then the outer ``WHERE`` values.
 
         Raises:
-            ValueError: If both facts and metrics are present in the query, if a filter mixes
-                a dimension and a metric under ``OR`` or ``NOT``, or if ``order_by()`` names
-                a dimension or fact the query does not select.
+            ValueError: If a filter mixes a dimension and a metric under ``OR`` or ``NOT``, or
+                if ``order_by()`` names a dimension or fact the query does not select.
         """
-        from semolina.fields import Fact
+        from semolina.fields import Fact, GrainedDimension
 
         self._refuse_unselected_order_dimensions(query)
         model = self._query_model(query)
@@ -1902,6 +2057,13 @@ class DuckDBSQLBuilder(SQLBuilder):
         dim_names: list[str] = []
         fact_names: list[str] = []
         for field in query.selected_dimensions:
+            if isinstance(field, GrainedDimension):
+                # An expression item (duckdb-semantic-views >= 0.16.0), named by its alias
+                # so the outer SELECT and ORDER BY see it as a plain column.
+                column = self.dialect.quote_identifier(self._resolve_col_name(field.base))
+                truncated = self.dialect.truncate_to_grain(column, field.unit)
+                dim_names.append(f"{truncated} AS {self._field_alias(field)}")
+                continue
             col_name = self._resolve_col_name(field)
             if isinstance(field, Fact):
                 fact_names.append(col_name)
@@ -1914,14 +2076,6 @@ class DuckDBSQLBuilder(SQLBuilder):
             if col_name not in metric_names:
                 metric_names.append(col_name)
 
-        # Validate: facts and metrics cannot be combined
-        if fact_names and metric_names:
-            raise ValueError(
-                "DuckDB semantic_view() does not support combining facts and metrics "
-                "in the same query. Use either .metrics() with .dimensions() for "
-                "grouped queries, or .dimensions(fact_field) for fact queries."
-            )
-
         # Get view name from first field's owner
         view_name: str | None = None
         if query.selected_metrics:
@@ -1933,6 +2087,15 @@ class DuckDBSQLBuilder(SQLBuilder):
             assert owner is not None
             view_name = owner._view_name
         assert view_name is not None, "View name not found on field owner"
+
+        # Since semantic_views 0.18.0 a call may list `facts` with neither `dimensions` nor
+        # `metrics` (Snowflake's 2026_07 rule). A fact listed in `dimensions` is grouped on, and
+        # groups any metric, which is what GROUP BY ALL does on the other dialects. So a fact
+        # beside a dimension or a metric is asked for as a dimension. A fact-only query keeps
+        # `facts` and the DISTINCT below.
+        if fact_names and (dim_names or metric_names):
+            dim_names.extend(fact_names)
+            fact_names = []
 
         # Build semantic_view() arguments
         # Every name below is interpolated into a SQL string literal, so every one of them
@@ -1963,7 +2126,8 @@ class DuckDBSQLBuilder(SQLBuilder):
         if fact_names:
             # semantic_view() returns facts row by row, while Snowflake and Databricks group
             # every query with GROUP BY ALL. DISTINCT gives a fact query the same rows here.
-            # Facts never combine with metrics (refused above), so nothing is aggregated.
+            # Only a fact-only query gets here (a metric moves the facts above), so nothing is
+            # aggregated.
             select_clause = "SELECT DISTINCT " + select_clause.removeprefix("SELECT ")
         parts = [select_clause, f"FROM {sv_call}"]
 
@@ -1979,6 +2143,25 @@ class DuckDBSQLBuilder(SQLBuilder):
             parts.append(self._build_limit_clause(query))
 
         return "\n".join(parts), all_params
+
+    def _dimension_expression(self, field: Any) -> str:
+        """
+        Name a selected dimension in the outer ``SELECT`` by the column the call returns.
+
+        A truncated dimension is computed inside ``semantic_view()`` under its alias, so
+        the outer query selects that column rather than repeating the expression.
+
+        Args:
+            field: A selected dimension or fact.
+
+        Returns:
+            The quoted column.
+        """
+        from semolina.fields import GrainedDimension
+
+        if isinstance(field, GrainedDimension):
+            return self._field_alias(field)
+        return super()._dimension_expression(field)
 
     def _metrics_to_request(
         self, query: Query, post_filter: Predicate | None, model: Any

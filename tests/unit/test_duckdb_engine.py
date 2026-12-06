@@ -144,6 +144,129 @@ class TestDuckDBEngineIntrospect:
         assert result.class_name == "Orders"
 
 
+@pytest.fixture
+def annotated_engine() -> Iterator[Any]:
+    """A DuckDB engine with one view carrying view, member and synonym annotations."""
+    from adbc_poolhouse import DuckDBConfig, close_pool
+
+    from semolina.config import create_engine
+
+    engine = create_engine(DuckDBConfig(database=":memory:", pool_size=1))
+    with engine.connect() as conn:
+        cur = conn.cursor()
+        cur.execute("CREATE TABLE sales_data (id INTEGER, country VARCHAR, amount DOUBLE)")
+        cur.execute(
+            """
+            CREATE SEMANTIC VIEW annotated COMMENT = 'Sales by country' AS
+            TABLES (s AS sales_data PRIMARY KEY (id))
+            DIMENSIONS (
+                s.country AS s.country WITH SYNONYMS = ('nation', 'land'),
+                s.plain AS s.country
+            )
+            METRICS (
+                s.revenue AS SUM(s.amount)
+                    COMMENT = 'Gross revenue'
+                    WITH SYNONYMS = ('sales')
+            )
+            """
+        )
+        cur.close()
+        conn.commit()
+    try:
+        yield engine
+    finally:
+        close_pool(engine._pool)
+
+
+class TestDuckDBIntrospectAnnotations:
+    """``DESCRIBE SEMANTIC VIEW``'s COMMENT and SYNONYMS rows, at view and member level."""
+
+    def test_view_comment(self, annotated_engine: Any) -> None:
+        """The row with no object kind or name is the view's own."""
+        assert annotated_engine.introspect("annotated").description == "Sales by country"
+
+    def test_member_comments_and_synonyms(self, annotated_engine: Any) -> None:
+        """Synonyms keep their declared order; a member without any has none."""
+        fields = {f.name: f for f in annotated_engine.introspect("annotated").fields}
+        assert fields["revenue"].description == "Gross revenue"
+        assert fields["revenue"].synonyms == ("sales",)
+        assert fields["country"].synonyms == ("nation", "land")
+        assert fields["plain"].synonyms == ()
+
+    def test_a_view_without_a_comment(self, duckdb_engine: Any) -> None:
+        """No view-level row, an empty description."""
+        assert duckdb_engine.introspect("orders").description == ""
+
+
+class TestDuckDBIntrospectDerivedMetrics:
+    """
+    A derived metric, one built from other metrics, is a metric like any other.
+
+    ``DESCRIBE SEMANTIC VIEW`` reports it as ``DERIVED_METRIC``, with no ``TABLE`` row, and
+    introspection used to read only ``METRIC`` rows, so the generated model left it out.
+    """
+
+    @pytest.fixture
+    def derived_view(self, duckdb_engine: Any) -> Any:
+        """Add ``derived``, whose public and private derived metrics sit on ``revenue``."""
+        with duckdb_engine.connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                CREATE SEMANTIC VIEW derived AS
+                TABLES (o AS orders_data PRIMARY KEY (id))
+                DIMENSIONS (o.region AS o.region)
+                METRICS (
+                    o.revenue AS SUM(o.amount),
+                    double_revenue AS revenue * 2,
+                    PRIVATE hidden_double AS revenue * 2
+                )
+                """
+            )
+            cur.close()
+            conn.commit()
+        return duckdb_engine
+
+    def test_a_derived_metric_is_introspected_as_a_metric(self, derived_view: Any) -> None:
+        """It keeps its type, and a private one is left out as a private metric is."""
+        fields = {f.name: f for f in derived_view.introspect("derived").fields}
+        assert set(fields) == {"region", "revenue", "double_revenue"}
+        assert fields["double_revenue"].field_type == "metric"
+        assert fields["double_revenue"].data_type == "float"
+
+    def test_the_generated_model_queries_the_derived_metric(self, derived_view: Any) -> None:
+        """The field the model declares for it names a column the view answers."""
+        import sys
+        import types
+
+        import semolina
+        from semolina.codegen.python_renderer import render_views
+
+        source = render_views([derived_view.introspect("derived")])
+        module = types.ModuleType("_generated_derived_model_under_test")
+        sys.modules[module.__name__] = module
+        try:
+            exec(compile(source, module.__name__, "exec"), module.__dict__)  # noqa: S102
+        finally:
+            sys.modules.pop(module.__name__, None)
+        model = module.__dict__["Derived"]
+
+        semolina.register("default", derived_view)
+        try:
+            cursor = (
+                model.query()
+                .metrics(model.double_revenue)
+                .dimensions(model.region)
+                .order_by(model.region)
+                .execute()
+            )
+            rows = [(row.region, row.double_revenue) for row in cursor.fetchall_rows()]
+            cursor.close()
+        finally:
+            semolina.unregister("default")
+        assert rows == [("CA", 400.0), ("US", 200.0)]
+
+
 class TestDuckDBIntrospectNamesTheViewItWasGiven:
     """
     ``introspect()`` describes the view its name names: schema and quoting included (FILT-05).
@@ -536,6 +659,430 @@ class TestDuckDBEngineIntrospectErrors:
             duckdb_engine.introspect("orders")
         assert not isinstance(raised.value, SemolinaConnectionError), raised.value
         assert "amount" in str(raised.value)
+
+
+class _ScriptedCursor:
+    """
+    A cursor that answers introspection's queries from a script and records them.
+
+    ``DESCRIBE SEMANTIC VIEW`` returns ``describe_rows``; the extension-version query returns
+    ``version``; a ``DESCRIBE SELECT`` probe returns ``probe_types`` for the columns its
+    ``semantic_view()`` call names, so a test can tell a probed type from a described one.
+    """
+
+    def __init__(
+        self,
+        describe_rows: list[tuple[str, str, str, str, str]],
+        *,
+        version: str | None,
+        probe_types: dict[str, str],
+    ) -> None:
+        self.describe_rows = describe_rows
+        self.version = version
+        self.probe_types = probe_types
+        self.executed: list[str] = []
+        self._rows: list[tuple[Any, ...]] = []
+
+    @property
+    def probes(self) -> list[str]:
+        """The ``DESCRIBE SELECT`` statements run, in order."""
+        return [sql for sql in self.executed if sql.startswith("DESCRIBE SELECT")]
+
+    def execute(self, sql: str) -> None:
+        import re
+
+        self.executed.append(sql)
+        if sql.startswith("DESCRIBE SEMANTIC VIEW"):
+            self._rows = list(self.describe_rows)
+        elif "duckdb_extensions()" in sql:
+            self._rows = [] if self.version is None else [(self.version,)]
+        elif sql.startswith("DESCRIBE SELECT"):
+            names = re.findall(r"'((?:[^']|'')*)'", sql.split(",", 1)[1])
+            self._rows = []
+            for name in names:
+                column = name.replace("''", "'")
+                if column.startswith('"') and column.endswith('"'):
+                    column = column[1:-1]
+                self._rows.append((column, self.probe_types[column]))
+        else:  # pragma: no cover - a query introspection does not run
+            msg = f"unexpected SQL: {sql}"
+            raise AssertionError(msg)
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return self._rows
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self._rows[0] if self._rows else None
+
+
+def _member(
+    kind: str, name: str, data_type: str, *, access: str = "PUBLIC"
+) -> list[tuple[str, str, str, str, str]]:
+    """``DESCRIBE SEMANTIC VIEW`` rows for one member, as the extension reports them."""
+    rows = [
+        (kind, name, "o", "TABLE", "o"),
+        (kind, name, "o", "EXPRESSION", f"o.{name}"),
+        (kind, name, "o", "DATA_TYPE", data_type),
+    ]
+    if kind != "DIMENSION":
+        rows.append((kind, name, "o", "ACCESS_MODIFIER", access))
+    return rows
+
+
+def _introspect_scripted(cursor: _ScriptedCursor) -> dict[str, str | None]:
+    """Introspect ``orders`` over ``cursor``; map each field's column to its raw SQL type."""
+    from semolina.engines.duckdb import _introspect_duckdb
+
+    view = _introspect_duckdb(cursor, "orders", described="orders")
+    return {f.source_name or f.name: f.raw_type for f in view.fields}
+
+
+class TestDescribedMemberTypes:
+    """
+    Member types come from ``DESCRIBE SEMANTIC VIEW`` when the extension reports them.
+
+    From ``semantic_views`` v0.14.0 the ``DATA_TYPE`` row carries the type the member's column
+    has in a ``semantic_view()`` query, so the per-view ``DESCRIBE SELECT`` probes are only
+    needed for a member it leaves empty, and for every member on an older extension. The
+    probe answers with types the ``DATA_TYPE`` rows never use, so each assertion shows which
+    source a type came from.
+    """
+
+    _ROWS = (
+        _member("DIMENSION", "region", "VARCHAR")
+        + _member("DIMENSION", '"Order Date"', "DATE")
+        + _member("METRIC", "revenue", "DECIMAL(38,2)")
+        + _member("METRIC", "hidden", "BIGINT", access="PRIVATE")
+        + _member("FACT", "amount", "DECIMAL(10,2)")
+    )
+    _PROBED = {
+        "region": "PROBED_REGION",
+        "Order Date": "PROBED_DATE",
+        "revenue": "PROBED_REVENUE",
+        "hidden": "PROBED_HIDDEN",
+        "amount": "PROBED_AMOUNT",
+    }
+
+    @pytest.mark.parametrize("version", ["v0.14.0", "v0.14.2", "v0.16.0", "v1.0.0", "0.15.1"])
+    def test_a_reporting_extension_is_not_probed(self, version: str) -> None:
+        """Every member is typed by DESCRIBE, quoted names included, with no probe at all."""
+        cursor = _ScriptedCursor(list(self._ROWS), version=version, probe_types=self._PROBED)
+
+        types = _introspect_scripted(cursor)
+
+        assert types == {
+            "region": "VARCHAR",
+            "Order Date": "DATE",
+            "revenue": "DECIMAL(38,2)",
+            "amount": "DECIMAL(10,2)",
+        }
+        assert cursor.probes == []
+
+    @pytest.mark.parametrize(
+        "version",
+        [
+            "v0.13.0",
+            "v0.9.9",
+            "v0.13.99",
+            "4f2e1a9",
+            "",
+            None,
+            "v0.14.0-rc1",
+            "0.14.0-dev",
+            "v0.14.0-3-gdeadbee",
+        ],
+        ids=repr,
+    )
+    def test_an_older_or_unknown_extension_is_probed_whatever_describe_says(
+        self, version: str | None
+    ) -> None:
+        """
+        Before v0.14.0 a DATA_TYPE row is not trusted, even when it is filled in.
+
+        A view stored by a pre-v0.10.0 release carries the type inferred at ``CREATE``, which
+        goes stale once its source column changes; the probe is the only current answer. A
+        version that is not a plain release number (a local build's commit hash, or a
+        pre-release or ``git describe`` suffix on one) is not trusted either.
+        """
+        cursor = _ScriptedCursor(list(self._ROWS), version=version, probe_types=self._PROBED)
+
+        types = _introspect_scripted(cursor)
+
+        assert types == {
+            "region": "PROBED_REGION",
+            "Order Date": "PROBED_DATE",
+            "revenue": "PROBED_REVENUE",
+            "amount": "PROBED_AMOUNT",
+        }
+        assert len(cursor.probes) == 2
+
+    def test_only_members_describe_left_untyped_are_probed(self) -> None:
+        """
+        A member the extension could not type is probed alone, in its own kind's request.
+
+        v0.14.0+ leaves ``DATA_TYPE`` empty for a member whose source no longer binds. The
+        probe for it raises the binder error the user needs, as it did before; the members
+        DESCRIBE did type keep their described types and are not re-queried.
+        """
+        rows = (
+            _member("DIMENSION", "region", "VARCHAR")
+            + _member("METRIC", "revenue", "")
+            + _member("FACT", "amount", "DECIMAL(10,2)")
+        )
+        cursor = _ScriptedCursor(rows, version="v0.14.2", probe_types=self._PROBED)
+
+        types = _introspect_scripted(cursor)
+
+        assert types == {
+            "region": "VARCHAR",
+            "revenue": "PROBED_REVENUE",
+            "amount": "DECIMAL(10,2)",
+        }
+        assert cursor.probes == [
+            "DESCRIBE SELECT * FROM semantic_view('orders', metrics := ['revenue'])"
+        ]
+
+    def test_an_untyped_fact_gets_the_facts_request(self) -> None:
+        """Facts cannot share a request with metrics, so an untyped fact is probed on its own."""
+        rows = _member("DIMENSION", "region", "VARCHAR") + _member("FACT", "amount", "")
+        cursor = _ScriptedCursor(rows, version="v0.14.2", probe_types=self._PROBED)
+
+        types = _introspect_scripted(cursor)
+
+        assert types == {"region": "VARCHAR", "amount": "PROBED_AMOUNT"}
+        assert cursor.probes == [
+            "DESCRIBE SELECT * FROM semantic_view('orders', facts := ['amount'])"
+        ]
+
+    def test_an_untyped_derived_metric_is_probed_as_a_metric(self) -> None:
+        """A ``DERIVED_METRIC`` the extension left untyped joins the metrics request."""
+        rows = _member("DIMENSION", "region", "VARCHAR") + [
+            ("DERIVED_METRIC", "revenue", "", "EXPRESSION", "a + b"),
+            ("DERIVED_METRIC", "revenue", "", "DATA_TYPE", ""),
+            ("DERIVED_METRIC", "revenue", "", "ACCESS_MODIFIER", "PUBLIC"),
+        ]
+        cursor = _ScriptedCursor(rows, version="v0.16.0", probe_types=self._PROBED)
+
+        types = _introspect_scripted(cursor)
+
+        assert types == {"region": "VARCHAR", "revenue": "PROBED_REVENUE"}
+        assert cursor.probes == [
+            "DESCRIBE SELECT * FROM semantic_view('orders', metrics := ['revenue'])"
+        ]
+
+    def test_an_untyped_quoted_dimension_is_probed_by_its_described_name(self) -> None:
+        """The probe names the member as DESCRIBE spelled it and reads back the bare column."""
+        rows = _member("DIMENSION", '"Order Date"', "") + _member("METRIC", "revenue", "BIGINT")
+        cursor = _ScriptedCursor(rows, version="v0.16.0", probe_types=self._PROBED)
+
+        types = _introspect_scripted(cursor)
+
+        assert types == {"Order Date": "PROBED_DATE", "revenue": "BIGINT"}
+        assert cursor.probes == [
+            """DESCRIBE SELECT * FROM semantic_view('orders', dimensions := ['"Order Date"'])"""
+        ]
+
+    def test_a_described_type_maps_to_its_python_type(self) -> None:
+        """A described type goes through the same mapping as a probed one."""
+        from semolina.engines.duckdb import _introspect_duckdb
+
+        cursor = _ScriptedCursor(list(self._ROWS), version="v0.14.2", probe_types=self._PROBED)
+
+        view = _introspect_duckdb(cursor, "orders", described="orders")
+
+        data_types = {f.source_name or f.name: f.data_type for f in view.fields}
+        assert data_types == {
+            "region": "str",
+            "Order Date": "datetime.date",
+            "revenue": "decimal.Decimal",
+            "amount": "decimal.Decimal",
+        }
+
+    def test_the_version_query_works_on_the_installed_extension(self, duckdb_engine: Any) -> None:
+        """
+        The real extension answers the version query with a release number.
+
+        Pinned on the version's shape, not its value, so the test holds as the registry's
+        build moves past v0.14.0. A shape the parser cannot read would silently send every
+        introspection back to the probes.
+        """
+        from semolina.engines.duckdb import _EXTENSION_VERSION, _extension_release
+
+        with duckdb_engine.connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT extension_version FROM duckdb_extensions() "
+                "WHERE extension_name = 'semantic_views'"
+            )
+            (version,) = cursor.fetchone()
+            read = _extension_release(cursor)
+            cursor.close()
+
+        assert _EXTENSION_VERSION.match(version), version
+        release = tuple(int(part) for part in version.removeprefix("v").split(".")[:3])
+        assert read == release
+
+
+def _tags(kind: str, name: str, tags: dict[str, object]) -> tuple[str, str, str, str, str]:
+    """The ``TAGS`` row ``DESCRIBE SEMANTIC VIEW`` reports for a member from v0.17.0."""
+    import json
+
+    return (kind, name, "o", "TAGS", json.dumps(tags))
+
+
+def _introspect_view(cursor: _ScriptedCursor) -> IntrospectedView:
+    """Introspect ``orders`` over ``cursor``."""
+    from semolina.engines.duckdb import _introspect_duckdb
+
+    return _introspect_duckdb(cursor, "orders", described="orders")
+
+
+class TestMemberTags:
+    """
+    A member's ``S_LAYER_*`` tags become its label and format, as on Snowflake.
+
+    ``semantic_views`` stores ``[WITH] TAG (...)`` on a member from v0.17.0 and reports the
+    tags in a ``TAGS`` row, a JSON object keyed by the tag name as the DDL spelled it.
+    """
+
+    _SPEC = '{"value":{"currency":"USD"}}'
+
+    def test_tags_become_the_label_and_the_format(self) -> None:
+        from s_layer_semantic_formats import from_compact_json
+
+        rows = [
+            *_member("DIMENSION", "region", "VARCHAR"),
+            _tags("DIMENSION", "region", {"S_LAYER_LABEL": "Sales region"}),
+            *_member("METRIC", "revenue", "DOUBLE"),
+            _tags(
+                "METRIC",
+                "revenue",
+                {"S_LAYER_KIND": "currency", "S_LAYER_SPEC": self._SPEC, "gov.pii": "none"},
+            ),
+            *_member("FACT", "amount", "DOUBLE"),
+        ]
+        view = _introspect_view(_ScriptedCursor(rows, version="v0.17.0", probe_types={}))
+
+        fields = {f.name: f for f in view.fields}
+        assert fields["region"].label == "Sales region"
+        assert fields["region"].semantic_format is None
+        assert fields["revenue"].label is None
+        assert fields["revenue"].semantic_format == from_compact_json("currency", self._SPEC)
+        assert fields["amount"].label is None
+        assert fields["amount"].semantic_format is None
+        assert view.unread_metadata == frozenset()
+
+    def test_a_derived_metric_reads_its_tags(self) -> None:
+        """A ``DERIVED_METRIC`` row's tags, with no parent table, are read like a metric's."""
+        rows = [
+            ("DERIVED_METRIC", "margin", "", "EXPRESSION", "revenue * 2"),
+            ("DERIVED_METRIC", "margin", "", "DATA_TYPE", "DOUBLE"),
+            ("DERIVED_METRIC", "margin", "", "TAGS", '{"S_LAYER_KIND":"number"}'),
+        ]
+        view = _introspect_view(_ScriptedCursor(rows, version="v0.17.0", probe_types={}))
+
+        (margin,) = view.fields
+        assert margin.field_type == "metric"
+        assert margin.semantic_format is not None
+        assert margin.semantic_format.kind == "number"
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "S_LAYER_KIND",
+            "s_layer_kind",
+            '"S_Layer_Kind"',
+            "gov.S_LAYER_KIND",
+            'db.gov."s_layer_kind"',
+        ],
+    )
+    def test_a_tag_name_matches_whatever_its_case_quoting_or_schema(self, name: str) -> None:
+        """DuckDB matches identifiers case-insensitively, quoted or not."""
+        rows = [
+            *_member("METRIC", "revenue", "DOUBLE"),
+            _tags("METRIC", "revenue", {name: "number"}),
+        ]
+        view = _introspect_view(_ScriptedCursor(rows, version="v0.17.0", probe_types={}))
+
+        block = view.fields[0].semantic_format
+        assert block is not None
+        assert block.kind == "number"
+
+    @pytest.mark.parametrize(
+        ("name", "base"),
+        [
+            ("S_LAYER_KIND", "S_LAYER_KIND"),
+            ("gov.pii", "pii"),
+            ('db.gov."Owner Tag"', "Owner Tag"),
+            ('"a.b"', "a.b"),
+            ('db."x""y"', 'x"y'),
+            ('"s"."t"', "t"),
+        ],
+    )
+    def test_the_tag_base_name_is_the_last_unquoted_part(self, name: str, base: str) -> None:
+        from semolina.engines.duckdb import _tag_base_name
+
+        assert _tag_base_name(name) == base
+
+    @pytest.mark.parametrize(
+        ("tags_json", "message"),
+        [
+            ("not json", "not a JSON object"),
+            ('["S_LAYER_KIND"]', "not a JSON object"),
+            ('{"S_LAYER_LABEL": 3}', "not a string"),
+            ('{"S_LAYER_KIND": "number", "gov.S_LAYER_KIND": "number"}', "two S_LAYER_KIND"),
+            ('{"S_LAYER_SPEC": "{}"}', "no S_LAYER_KIND"),
+            ('{"S_LAYER_KIND": "category"}', "do not make a valid block"),
+        ],
+    )
+    def test_tags_that_cannot_be_read_are_an_error(self, tags_json: str, message: str) -> None:
+        """The tags say what the values mean, so one that cannot be read is not a gap."""
+        rows = [
+            *_member("METRIC", "revenue", "DOUBLE"),
+            ("METRIC", "revenue", "o", "TAGS", tags_json),
+        ]
+        cursor = _ScriptedCursor(rows, version="v0.17.0", probe_types={})
+
+        with pytest.raises(ValueError, match=message) as excinfo:
+            _introspect_view(cursor)
+        assert "'revenue'" in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        ("version", "tagged", "unread"),
+        [
+            ("v0.16.0", False, True),
+            ("v0.17.0", False, False),
+            ("v1.0.0", False, False),
+            ("4f2e1a9", False, True),
+            (None, False, True),
+            ("4f2e1a9", True, False),
+        ],
+    )
+    def test_labels_and_formats_are_unread_where_the_view_cannot_hold_tags(
+        self, version: str | None, tagged: bool, unread: bool
+    ) -> None:
+        """
+        Before v0.17.0 a member has no tags, so ``--check`` does not compare its label.
+
+        A ``TAGS`` row proves the extension stores them, whatever a local build's version
+        says.
+        """
+        rows = _member("METRIC", "revenue", "DOUBLE")
+        if tagged:
+            rows.append(_tags("METRIC", "revenue", {"other": "x"}))
+        view = _introspect_view(
+            _ScriptedCursor(rows, version=version, probe_types={"revenue": "DOUBLE"})
+        )
+
+        expected = frozenset({"label", "semantic_format"}) if unread else frozenset()
+        assert view.unread_metadata == expected
+
+    def test_the_engine_reads_labels_and_formats(self) -> None:
+        from semolina.engines.duckdb import DuckDBEngine
+
+        assert DuckDBEngine.introspected_metadata == frozenset(
+            {"description", "label", "synonyms", "semantic_format"}
+        )
 
 
 class TestSqlStrLiteral:

@@ -9,7 +9,7 @@ Databricks-specific ``introspect()``, which runs
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from semolina.engines.base import Engine, _translate_introspection_errors
 
@@ -38,13 +38,66 @@ def _to_pascal_case(view_name: str) -> str:
     return class_name_for(view_name)
 
 
+def _column_tags(cursor: Any, payload: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """
+    Read the metric view's ``S_LAYER_KIND`` and ``S_LAYER_SPEC`` Unity Catalog column tags.
+
+    ``DESCRIBE TABLE EXTENDED`` does not report column tags; the catalog's
+    ``information_schema.column_tags`` does, with no delay after they are set. The view is
+    named by the catalog, schema and table ``DESCRIBE`` resolved it to, so the lookup reads
+    the same view whatever form of the name the caller gave. The label is not a tag here:
+    Databricks has a native ``display_name`` slot for it.
+
+    Args:
+        cursor: An open ADBC cursor on a Databricks connection.
+        payload: The parsed ``DESCRIBE TABLE EXTENDED ... AS JSON`` result.
+
+    Returns:
+        Column name to tag name to value. A column with no tags is absent.
+
+    Raises:
+        SemolinaIntrospectionError: If Databricks refuses the ``column_tags`` read, such as
+            for a role without access to the catalog's ``information_schema``. ``DESCRIBE``
+            has already found the view by then, so this is not reported as a missing view.
+    """
+    from adbc_driver_manager import ProgrammingError
+
+    from semolina.codegen.introspector import S_LAYER_KIND, S_LAYER_SPEC
+    from semolina.engines.sql import DatabricksDialect
+    from semolina.exceptions import SemolinaIntrospectionError
+
+    dialect = DatabricksDialect()
+    literal = dialect.render_literal
+    catalog = dialect.quote_identifier(str(payload["catalog_name"]))
+
+    try:
+        cursor.execute(
+            "SELECT column_name, tag_name, tag_value"
+            f" FROM {catalog}.information_schema.column_tags"
+            f" WHERE schema_name = {literal(str(payload['schema_name']))}"
+            f" AND table_name = {literal(str(payload['table_name']))}"
+            f" AND tag_name IN ({literal(S_LAYER_KIND)}, {literal(S_LAYER_SPEC)})"
+        )
+    except ProgrammingError as e:
+        msg = (
+            f"Databricks could not read the S_LAYER tags on {payload['schema_name']}."
+            f"{payload['table_name']} from {catalog}.information_schema.column_tags: {e}"
+        )
+        raise SemolinaIntrospectionError(msg) from e
+    tags: dict[str, dict[str, str]] = {}
+    for column, tag_name, tag_value in cursor.fetchall():
+        tags.setdefault(str(column), {})[str(tag_name)] = str(tag_value)
+    return tags
+
+
 def _introspect_databricks(cursor: Any, view_name: str, *, described: str) -> IntrospectedView:
     """
     Describe a Databricks metric view over an open cursor.
 
     The parsing half of :meth:`DatabricksEngine.introspect`, kept apart from the connection
-    so any path that holds a cursor can reuse it. Driver errors propagate untranslated; wrap
-    the call in :func:`~semolina.engines.base._translate_introspection_errors` to get Semolina's.
+    so any path that holds a cursor can reuse it. Driver errors propagate untranslated, apart
+    from a refused tag lookup; wrap the call in
+    :func:`~semolina.engines.base._translate_introspection_errors` to get Semolina's.
 
     Args:
         cursor: An open ADBC cursor on a Databricks connection.
@@ -57,10 +110,15 @@ def _introspect_databricks(cursor: Any, view_name: str, *, described: str) -> In
 
     Returns:
         Intermediate representation of the view, ready for code rendering.
+
+    Raises:
+        SemolinaIntrospectionError: If Databricks refuses the column tag lookup.
     """
     import json
 
     from semolina.codegen.introspector import (
+        semantic_format_from_databricks_format,
+        semantic_format_from_tags,
         with_python_field_names,
     )
     from semolina.codegen.type_map import databricks_type_to_python
@@ -70,6 +128,7 @@ def _introspect_databricks(cursor: Any, view_name: str, *, described: str) -> In
     row: Any = cursor.fetchone()
     payload: dict[str, Any] = json.loads(row[0])
 
+    tags = _column_tags(cursor, payload)
     fields: list[IntrospectedField] = []
     columns: list[str] = []
     for col in payload.get("columns", []):
@@ -87,6 +146,9 @@ def _introspect_databricks(cursor: Any, view_name: str, *, described: str) -> In
         raw_type_name = type_obj.get("name") if isinstance(type_obj, dict) else str(type_obj)
         data_type = py_type if py_type is not None else f"TODO: {raw_type_name}"
         description = str(col.get("comment") or "")
+        metadata: Any = col.get("metadata") or {}
+        label = metadata.get("display_name") if isinstance(metadata, dict) else None
+        synonyms: Any = metadata.get("synonyms") if isinstance(metadata, dict) else None
 
         # Databricks folds unquoted identifiers to lowercase (see
         # DatabricksDialect.normalize_identifier). Set source_name
@@ -103,6 +165,16 @@ def _introspect_databricks(cursor: Any, view_name: str, *, described: str) -> In
                 description=description,
                 raw_type=raw_type_name,
                 source_name=source_name,
+                label=str(label) if label else None,
+                synonyms=tuple(str(s) for s in synonyms) if isinstance(synonyms, list) else (),
+                semantic_format=semantic_format_from_tags(
+                    original_col_name, tags.get(original_col_name, {}), field_type
+                )
+                or semantic_format_from_databricks_format(
+                    original_col_name,
+                    metadata.get("format") if isinstance(metadata, dict) else None,
+                    field_type,
+                ),
             )
         )
 
@@ -110,6 +182,7 @@ def _introspect_databricks(cursor: Any, view_name: str, *, described: str) -> In
         view_name=view_name,
         class_name=_to_pascal_case(view_name),
         fields=with_python_field_names(fields, columns),
+        description=str(payload.get("comment") or ""),
     )
 
 
@@ -183,6 +256,10 @@ class DatabricksEngine(Engine):
         - semolina.engines.sql.SQLBuilder: Query to SQL converter
     """
 
+    introspected_metadata: ClassVar[frozenset[str]] = frozenset(
+        {"description", "label", "synonyms", "semantic_format"}
+    )
+
     def introspect(self, view_name: str) -> IntrospectedView:
         """
         Introspect a Databricks metric view and return its intermediate representation.
@@ -196,6 +273,10 @@ class DatabricksEngine(Engine):
         metric views expose only dimensions and measures). The ``type.name`` is
         mapped to a Python annotation string; types without a clean mapping
         produce a ``"TODO: ..."`` placeholder so generated code stays valid.
+
+        A column's ``semantic_format`` comes from its ``S_LAYER_KIND`` and ``S_LAYER_SPEC``
+        column tags when it has them, and otherwise from the native ``format`` in its
+        metadata, so a metric view written by hand gets one too.
 
         Args:
             view_name: Databricks metric view identifier to introspect.
@@ -213,7 +294,8 @@ class DatabricksEngine(Engine):
             SemolinaConnectionError: If the connection or authentication fails
                 (wraps an ADBC ``OperationalError`` or ``InterfaceError``).
             SemolinaIntrospectionError: If the warehouse cannot describe the view (wraps
-                any other ADBC :class:`~adbc_driver_manager.Error`).
+                any other ADBC :class:`~adbc_driver_manager.Error`), or refuses the lookup
+                of its column ``S_LAYER`` tags after describing it.
             ValueError: If a backtick-quoted part of ``view_name`` contains a ``.`` or
                 leaves a backtick unbalanced.
 

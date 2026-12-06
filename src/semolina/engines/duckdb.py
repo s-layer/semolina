@@ -3,17 +3,19 @@ DuckDB backend engine for semantic view introspection.
 
 Provides the DuckDBEngine class. Query execution runs through the
 :class:`~semolina.engines.base.Engine` ADBC pool path; this subclass adds
-DuckDB-specific ``introspect()`` (DESCRIBE SEMANTIC VIEW + DESCRIBE SELECT) run
-over the engine's owned ADBC pool. The ``semantic_views`` community extension is
+DuckDB-specific ``introspect()`` (DESCRIBE SEMANTIC VIEW, plus a DESCRIBE SELECT for
+any member whose type the extension does not report) run over the engine's owned ADBC
+pool. The ``semantic_views`` community extension is
 loaded by the pool's ``connect`` event listener (wired in ``create_engine``).
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from collections import defaultdict
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from semolina.engines.base import Engine
 
@@ -54,6 +56,146 @@ single-catalog``: no view by that name can exist there, so it counts as missing 
 """
 
 
+_MEMBER_TYPES_SINCE = (0, 14, 0)
+"""
+The first ``semantic_views`` release whose ``DESCRIBE SEMANTIC VIEW`` reports each member's type.
+
+From v0.14.0 the extension works out a member's ``DATA_TYPE`` when the command runs, as the
+type its column has in a ``semantic_view()`` query. Before it, the row is empty for every view
+created since v0.10.0, and a view stored by an older release can carry a type inferred at
+``CREATE`` that no longer matches its source, so those versions are always probed.
+"""
+
+_EXTENSION_VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+
+_EXTENSION_VERSION_SQL = (
+    "SELECT extension_version FROM duckdb_extensions() "
+    "WHERE extension_name = 'semantic_views' AND loaded"
+)
+"""The catalogue query that reads the loaded ``semantic_views`` extension's version."""
+
+
+_TAGS_SINCE = (0, 17, 0)
+"""
+The first ``semantic_views`` release that stores member tags and reports them in ``DESCRIBE``.
+
+Before it a member has nowhere to hold the ``S_LAYER_*`` tags its label and format are read
+from, so their absence says nothing about the model.
+"""
+
+
+def _extension_release(cursor: Any) -> tuple[int, ...] | None:
+    """
+    Read the loaded ``semantic_views`` extension's release number.
+
+    Args:
+        cursor: An open ADBC cursor on a DuckDB connection with the extension loaded.
+
+    Returns:
+        The release as ``(major, minor, patch)``, or None for a version that is not a plain
+        release number: a local build reports its commit hash, and a pre-release or
+        ``git describe`` version carries a suffix and may predate any feature.
+    """
+    cursor.execute(_EXTENSION_VERSION_SQL)
+    row = cursor.fetchone()
+    if row is None or row[0] is None:
+        return None
+    match = _EXTENSION_VERSION.fullmatch(row[0])
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def _tag_base_name(name: str) -> str:
+    """
+    Take the tag's own name from a possibly qualified one, as ``DESCRIBE`` writes it.
+
+    The extension writes a tag name as the DDL spelled it: ``S_LAYER_KIND``,
+    ``gov.S_LAYER_KIND`` or ``db.gov."Owner Tag"``, quoting a part that needs it and doubling
+    a ``"`` inside one.
+
+    Args:
+        name: The tag name as a key of the ``TAGS`` JSON object.
+
+    Returns:
+        Its last part, unquoted.
+    """
+    parts: list[str] = []
+    part: list[str] = []
+    quoted = False
+    i = 0
+    while i < len(name):
+        ch = name[i]
+        if quoted:
+            if ch == '"' and name[i + 1 : i + 2] == '"':
+                part.append('"')
+                i += 1
+            elif ch == '"':
+                quoted = False
+            else:
+                part.append(ch)
+        elif ch == '"':
+            quoted = True
+        elif ch == ".":
+            parts.append("".join(part))
+            part = []
+        else:
+            part.append(ch)
+        i += 1
+    parts.append("".join(part))
+    return parts[-1]
+
+
+def _s_layer_tags(member: str, tags_json: str | None) -> dict[str, str]:
+    """
+    Read a member's ``S_LAYER_*`` tags from its ``TAGS`` row in ``DESCRIBE SEMANTIC VIEW``.
+
+    DuckDB matches identifiers case-insensitively, quoted or not, so a tag named
+    ``s_layer_kind`` or ``"S_Layer_Kind"`` is the ``S_LAYER_KIND`` tag. A qualified name
+    counts by its last part, as Snowflake's ``TAG_REFERENCES`` reports a tag by its own name
+    whichever schema holds it.
+
+    Args:
+        member: The member's name, for the error message.
+        tags_json: The ``TAGS`` row's value, a JSON object of tag name to value, or None when
+            the member has no tags.
+
+    Returns:
+        ``S_LAYER_KIND``, ``S_LAYER_LABEL`` and ``S_LAYER_SPEC`` to their values, for those
+        the member has. Other tags are left out.
+
+    Raises:
+        ValueError: If the value is not a JSON object of strings, or two of the member's tags
+            are the same ``S_LAYER_*`` tag under different qualifications.
+    """
+    from semolina.codegen.introspector import S_LAYER_KIND, S_LAYER_LABEL, S_LAYER_SPEC
+
+    if not tags_json:
+        return {}
+    try:
+        tags = json.loads(tags_json)
+    except json.JSONDecodeError:
+        tags = None
+    if not isinstance(tags, dict):
+        msg = f"The TAGS of {member!r} are not a JSON object: {tags_json!r}"
+        raise ValueError(msg)
+    found: dict[str, str] = {}
+    names: dict[str, str] = {}
+    for name, value in cast("dict[str, object]", tags).items():
+        base = _tag_base_name(name).upper()
+        if base not in (S_LAYER_KIND, S_LAYER_LABEL, S_LAYER_SPEC):
+            continue
+        if not isinstance(value, str):
+            msg = f"The {name} tag on {member!r} is not a string: {value!r}"
+            raise ValueError(msg)
+        if base in found:
+            msg = f"{member!r} has two {base} tags: {names[base]} and {name}"
+            raise ValueError(msg)
+        found[base] = value
+        names[base] = name
+    return found
+
+
 def _to_pascal_case(view_name: str) -> str:
     """
     Convert a warehouse view identifier to a PascalCase Python class name.
@@ -89,14 +231,24 @@ def _unquote_identifier(name: str) -> str:
     return name
 
 
+_DESCRIBED_KINDS: dict[str, str] = {
+    "DIMENSION": "dimension",
+    "METRIC": "metric",
+    "DERIVED_METRIC": "metric",
+    "FACT": "fact",
+}
+"""``DESCRIBE SEMANTIC VIEW``'s object kinds for members, to the kind a field takes."""
+
+
 def _parse_describe_semantic_view(
     rows: list[tuple[str, str, str, str, str]],
 ) -> dict[str, dict[str, str]]:
     """
     Parse DESCRIBE SEMANTIC VIEW rows into a field-name -> properties dict.
 
-    Only includes DIMENSION, METRIC, FACT rows. Skips TABLE, RELATIONSHIP,
-    SEMANTIC_VIEW, MATERIALIZATION, etc.
+    Only includes DIMENSION, METRIC, DERIVED_METRIC and FACT rows. Skips TABLE,
+    RELATIONSHIP, SEMANTIC_VIEW, MATERIALIZATION, etc. A ``DERIVED_METRIC``, one built
+    from other metrics, is a metric to a query, so it is recorded as one.
 
     Args:
         rows: Raw rows from ``DESCRIBE SEMANTIC VIEW``. Each row is a 5-tuple
@@ -109,11 +261,30 @@ def _parse_describe_semantic_view(
     """
     fields: dict[str, dict[str, str]] = defaultdict(dict)
     for object_kind, object_name, _parent_entity, prop, prop_value in rows:
-        if object_kind in ("DIMENSION", "METRIC", "FACT"):
+        kind = _DESCRIBED_KINDS.get(object_kind)
+        if kind is not None:
             if "kind" not in fields[object_name]:
-                fields[object_name]["kind"] = object_kind.lower()
+                fields[object_name]["kind"] = kind
             fields[object_name][prop.lower()] = prop_value
     return dict(fields)
+
+
+def _view_comment(rows: list[tuple[str, str, str, str, str]]) -> str:
+    """
+    Find the view's own ``COMMENT`` among ``DESCRIBE SEMANTIC VIEW`` rows.
+
+    The view-level row is the one with no object kind or name.
+
+    Args:
+        rows: Raw rows from ``DESCRIBE SEMANTIC VIEW``.
+
+    Returns:
+        The comment, or an empty string when the view has none.
+    """
+    for object_kind, object_name, _parent_entity, prop, prop_value in rows:
+        if not object_kind and not object_name and prop == "COMMENT":
+            return prop_value or ""
+    return ""
 
 
 def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> IntrospectedView:
@@ -139,6 +310,9 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
         Intermediate representation of the view, ready for code rendering.
     """
     from semolina.codegen.introspector import (
+        S_LAYER_LABEL,
+        semantic_format_from_tags,
+        synonyms_from_json,
         with_python_field_names,
     )
     from semolina.codegen.type_map import duckdb_type_to_python
@@ -162,26 +336,40 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
         if props["kind"] == "fact" and props.get("access_modifier") != "PRIVATE"
     ]
 
-    # Step 2: Get types from DESCRIBE SELECT ... FROM semantic_view()
+    # Step 2: Take each member's type from DESCRIBE's DATA_TYPE row where the extension
+    # reports one, and probe `DESCRIBE SELECT * FROM semantic_view(...)` for the rest.
     type_map: dict[str, str] = {}
+    release = _extension_release(cursor)
+    if release is not None and release >= _MEMBER_TYPES_SINCE:
+        for described_name in (*dims, *public_metrics, *public_facts):
+            reported = parsed[described_name].get("data_type", "")
+            if reported:
+                type_map[_unquote_identifier(described_name)] = reported
+
+    def untyped(names: list[str]) -> list[str]:
+        return [n for n in names if _unquote_identifier(n) not in type_map]
 
     view_literal = _sql_str_literal(view_name)
 
-    if dims or public_metrics:
+    probe_dims = untyped(dims)
+    probe_metrics = untyped(public_metrics)
+    probe_facts = untyped(public_facts)
+
+    if probe_dims or probe_metrics:
         parts: list[str] = []
-        if dims:
-            dim_list = "[" + ", ".join(_sql_str_literal(n) for n in dims) + "]"
+        if probe_dims:
+            dim_list = "[" + ", ".join(_sql_str_literal(n) for n in probe_dims) + "]"
             parts.append(f"dimensions := {dim_list}")
-        if public_metrics:
-            metric_list = "[" + ", ".join(_sql_str_literal(n) for n in public_metrics) + "]"
+        if probe_metrics:
+            metric_list = "[" + ", ".join(_sql_str_literal(n) for n in probe_metrics) + "]"
             parts.append(f"metrics := {metric_list}")
         sql = f"DESCRIBE SELECT * FROM semantic_view({view_literal}, {', '.join(parts)})"
         cursor.execute(sql)
         for row in cursor.fetchall():
             type_map[row[0]] = row[1]
 
-    if public_facts:
-        fact_list = "[" + ", ".join(_sql_str_literal(n) for n in public_facts) + "]"
+    if probe_facts:
+        fact_list = "[" + ", ".join(_sql_str_literal(n) for n in probe_facts) + "]"
         sql = f"DESCRIBE SELECT * FROM semantic_view({view_literal}, facts := {fact_list})"
         cursor.execute(sql)
         for row in cursor.fetchall():
@@ -207,14 +395,19 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
             data_type = None
 
         description = props.get("comment", "")
+        field_type = cast("Literal['metric', 'dimension', 'fact']", props["kind"])
+        tags = _s_layer_tags(field_name, props.get("tags"))
 
         fields.append(
             IntrospectedField(
                 name=field_name,
-                field_type=cast("Literal['metric', 'dimension', 'fact']", props["kind"]),
+                field_type=field_type,
                 data_type=data_type,
                 description=description,
                 raw_type=sql_type,
+                label=tags.get(S_LAYER_LABEL) or None,
+                synonyms=synonyms_from_json(props.get("synonyms")),
+                semantic_format=semantic_format_from_tags(field_name, tags, field_type),
             )
         )
 
@@ -222,6 +415,15 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
         view_name=view_name,
         class_name=_to_pascal_case(view_name),
         fields=with_python_field_names(fields, columns),
+        description=_view_comment(raw_rows),
+        # A TAGS row proves the extension stores tags whatever its version says, as a local
+        # build's commit hash does not.
+        unread_metadata=(
+            frozenset()
+            if (release is not None and release >= _TAGS_SINCE)
+            or any("tags" in props for props in parsed.values())
+            else frozenset({"label", "semantic_format"})
+        ),
     )
 
 
@@ -272,11 +474,13 @@ class DuckDBEngine(Engine):
     Built by :func:`semolina.config.create_engine` from a ``DuckDBConfig``; it
     owns one ADBC connection pool (via adbc-poolhouse) whose ``connect`` event
     loads the ``semantic_views`` community extension. Introspection runs over a
-    pooled ADBC connection with a two-step approach:
+    pooled ADBC connection:
 
     1. ``DESCRIBE SEMANTIC VIEW`` for field names, kinds, access modifiers,
-       and comments.
-    2. ``DESCRIBE SELECT * FROM semantic_view(...)`` for resolved SQL types.
+       comments, from extension v0.14.0 each member's SQL type, and from v0.17.0
+       its ``S_LAYER_*`` tags.
+    2. ``DESCRIBE SELECT * FROM semantic_view(...)`` for the SQL types of any
+       members step 1 left untyped: every member on an older extension.
 
     Query execution runs through the :class:`~semolina.engines.base.Engine`
     pool path (``execute()``).
@@ -299,6 +503,10 @@ class DuckDBEngine(Engine):
         - semolina.codegen.python_renderer: Code generation from IntrospectedView
     """
 
+    introspected_metadata: ClassVar[frozenset[str]] = frozenset(
+        {"description", "label", "synonyms", "semantic_format"}
+    )
+
     def introspect(self, view_name: str) -> IntrospectedView:
         """
         Introspect a DuckDB semantic view and return its intermediate representation.
@@ -306,11 +514,20 @@ class DuckDBEngine(Engine):
         Uses a two-step approach:
 
         1. ``DESCRIBE SEMANTIC VIEW {name}`` to discover field names, kinds
-           (DIMENSION/METRIC/FACT), access modifiers (PUBLIC/PRIVATE), and
-           comments. Note: DATA_TYPE is always empty in current DuckDB.
-        2. ``DESCRIBE SELECT * FROM semantic_view(...)`` to resolve actual
-           SQL types for each field. Separate queries are issued for
-           dimensions+metrics vs facts.
+           (DIMENSION/METRIC/FACT, with a DERIVED_METRIC read as a metric),
+           access modifiers (PUBLIC/PRIVATE), comments and SQL types. The
+           ``semantic_views`` extension reports a member's ``DATA_TYPE`` from
+           v0.14.0; older releases leave it empty for any view created since
+           v0.10.0, so their types are not used. From v0.17.0 a member's
+           ``TAGS`` row gives its ``S_LAYER_LABEL``, ``S_LAYER_KIND`` and
+           ``S_LAYER_SPEC`` tags, read as on Snowflake into its label and
+           format; before it the view reports them unread.
+        2. ``DESCRIBE SELECT * FROM semantic_view(...)`` to resolve the SQL
+           type of each member step 1 left untyped: all of them on an older
+           extension, and on a newer one only a member the extension could not
+           type (its source no longer binds, so the probe raises the binder
+           error). Separate queries are issued for dimensions+metrics vs
+           facts, and none when every member is typed.
 
         PRIVATE metrics and facts are excluded from the output (they cannot
         be queried directly). Dimensions do not have access modifiers and
@@ -335,7 +552,8 @@ class DuckDBEngine(Engine):
                 because its definition no longer binds (any other ADBC
                 :class:`~adbc_driver_manager.Error`).
             ValueError: If a quoted part of ``view_name`` contains a ``.`` or leaves a
-                quote unbalanced.
+                quote unbalanced, or a member's ``S_LAYER_*`` tags cannot be read or do not
+                make a valid format for it.
 
         Example:
             .. code-block:: python

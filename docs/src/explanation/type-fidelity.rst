@@ -26,11 +26,15 @@ result, so there is a real answer waiting for you.
 **Databricks** answers ``DESCRIBE TABLE EXTENDED ... AS JSON`` with a type per
 column, measures included, alongside the metric view's own YAML definition.
 
-**DuckDB** reports nothing. ``DESCRIBE SEMANTIC VIEW`` returns an empty type for
-every field, so Semolina runs ``DESCRIBE SELECT * FROM semantic_view(...)``
-instead, which is a query-shaped question rather than a catalogue lookup.
+**DuckDB** answers ``DESCRIBE SEMANTIC VIEW`` with a type per field from
+``semantic_views`` v0.14.0. The extension works it out when the command runs,
+as the type the field's column has in a ``semantic_view()`` query. Older
+releases return an empty type, so for them Semolina runs
+``DESCRIBE SELECT * FROM semantic_view(...)`` instead, which is a query-shaped
+question rather than a catalogue lookup. It does the same for any field the
+extension could not type.
 
-DuckDB just makes the general case visible. Definition-time type information
+Older DuckDB extensions just make the general case visible. Definition-time type information
 for a metric is a convenience the warehouse may offer, and it is derived from
 the underlying columns; the authoritative answer exists only once a query is
 planned.
@@ -38,7 +42,7 @@ planned.
 Where the catalogue and the result disagree
 -------------------------------------------
 
-Measured against DuckDB 1.5.5 with the ``semantic_views`` extension, over a
+Measured against DuckDB 2.0.0 with the ``semantic_views`` extension, over a
 table whose ``order_total`` column is ``DECIMAL(10, 2)`` and whose
 ``order_count`` column is ``INTEGER``:
 
@@ -47,7 +51,7 @@ table whose ``order_total`` column is ``DECIMAL(10, 2)`` and whose
   widen; picking one existing value out of a column does not.
 - ``AVG(order_count)`` comes back as a double, so the row holds a ``float`` for
   a column that only ever held whole numbers. ``SUM(order_count)`` over the same
-  column stays an integer.
+  column comes back as DuckDB's 128-bit ``HUGEINT``, which arrives as a ``Decimal``.
 - ``COUNT(order_total)`` comes back as a 64-bit integer while
   ``MIN(order_count)`` comes back as a 32-bit one.
 

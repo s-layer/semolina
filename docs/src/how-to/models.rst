@@ -224,10 +224,11 @@ On Snowflake and Databricks, ``Fact`` and ``Dimension`` produce identical SQL
 (``SELECT "COL" AS "col" FROM ... GROUP BY ALL``), so the distinction is semantic rather
 than a difference in execution. DuckDB's ``semantic_view()`` takes facts in their own
 ``facts :=`` argument and returns them row by row, so Semolina adds ``SELECT DISTINCT`` to
-a fact query there. You get the same rows on all three: one per distinct combination of
-values. DuckDB can't select facts and metrics in the same query, so Semolina raises
-``ValueError`` if you pass a ``Fact`` to ``.dimensions()`` alongside ``.metrics()`` on a
-DuckDB engine.
+a query that selects only facts. A fact selected beside a dimension or a metric goes in
+``dimensions :=`` instead, which groups on it, so a metric is computed per fact value. That
+needs version 0.18.0 or later of the ``semantic_views`` extension; an earlier one answers
+"unknown dimension". You get the same rows on all three backends: one per distinct
+combination of values. :ref:`explanation-duckdb-vs-warehouse` has the details.
 
 Default to ``Dimension``. Use ``Fact`` as an intentional opt-in for two situations:
 
@@ -416,24 +417,176 @@ something that is not a field, such as ``country = None``.
    find, such as one from an installed package, is named in a warning, and the fields it
    would have supplied report as absent. See :ref:`howto-codegen-check`.
 
-Carry a field description from your warehouse
-----------------------------------------------
+.. _howto-models-metadata:
 
-Where your warehouse records a comment on a column, ``semolina codegen`` writes it as
-a docstring under the generated field:
+Describe your fields
+--------------------
+
+A field takes four optional keyword arguments that say what it is, and a model takes a
+``description=`` for the view as a whole:
 
 .. code-block:: python
 
-   class Orders(SemanticView, view="orders"):
-       total_revenue = Metric[decimal.Decimal | None]()
-       """Sum of revenue, tax excluded."""
+   class Orders(
+       SemanticView,
+       view="orders",
+       description="One row per order line, refunds excluded.",
+   ):
+       total_revenue = Metric[decimal.Decimal | None](
+           label="Total revenue",
+           description="Sum of revenue, tax excluded.",
+           synonyms=("sales", "turnover"),
+           semantic_format={
+               "value": {"kind": "currency", "currency": "USD"}
+           },
+       )
 
-The description travels one way. All three backends read the column comment out of the
-catalogue during introspection, and codegen renders it into the model it writes.
-Nothing reads a docstring you attach to a field yourself, so a description you want in
-a regenerated model belongs in the warehouse rather than in your Python.
+``label`` is a display name, ``description`` is the prose a reader or an agent sees, and
+``synonyms`` are other names people use for the field. ``synonyms`` takes any iterable of
+strings except a bare string, which raises ``TypeError`` because it would read as one
+synonym per character.
 
-See :ref:`howto-codegen` for the rest of the generated output.
+``semantic_format`` says what the values mean: a currency, a percentage, a date, an
+identifier. It takes an S-LAYER block, either as a mapping or as a ``SemanticFormat`` from
+`s-layer-semantic-formats <https://pypi.org/project/s-layer-semantic-formats/>`_, and
+validates it when the class is defined. A block whose kind doesn't fit the field, such as
+a currency on a ``Dimension``, raises ``ValueError``. So does a block that carries its own
+``label`` or ``synonyms``: pass those as the field's arguments instead, so each one has a
+single home.
+
+Semolina doesn't change your queries based on any of these. They're there for whatever
+reads your models: a BI front end, a docs page, an agent choosing which field to ask for.
+Each one is an attribute of the field, and
+:py:meth:`~semolina.models.SemanticView.metrics` and
+:py:meth:`~semolina.models.SemanticView.dimensions` list a model's fields, so an endpoint
+can serve them beside the data:
+
+.. code-block:: python
+
+   field_info = {
+       field.name: {
+           "label": field.label,
+           "description": field.description,
+           "synonyms": list(field.synonyms),
+           "format": (
+               field.semantic_format.model_dump(
+                   mode="json", exclude_none=True
+               )
+               if field.semantic_format is not None
+               else None
+           ),
+       }
+       for field in Orders.metrics()
+   }
+
+An argument you didn't pass reads as ``None``, or ``()`` for ``synonyms``. A
+``semantic_format`` comes back as a ``SemanticFormat``, which is a Pydantic model, so
+``model_dump()`` turns it into JSON-ready data with the defaults filled in.
+
+Where the warehouse holds them
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``semolina codegen`` reads what your warehouse records and writes it as these arguments:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Backend
+     - ``description``
+     - ``label``
+     - ``synonyms``
+     - ``semantic_format``
+   * - Snowflake
+     - the member's ``COMMENT``
+     - the ``S_LAYER_LABEL`` tag
+     - ``WITH SYNONYMS``
+     - the ``S_LAYER_KIND`` and ``S_LAYER_SPEC`` tags
+   * - Databricks
+     - the column's ``comment``
+     - ``display_name``
+     - ``synonyms``
+     - the ``S_LAYER_KIND`` and ``S_LAYER_SPEC`` column tags, else the native ``format``
+   * - DuckDB
+     - the member's ``COMMENT``
+     - the ``S_LAYER_LABEL`` tag
+     - ``WITH SYNONYMS``
+     - the ``S_LAYER_KIND`` and ``S_LAYER_SPEC`` tags
+
+The view's own comment becomes the model's ``description=``.
+
+The ``S_LAYER_*`` tags are the ones
+`dbt-s-layer <https://github.com/s-layer/dbt-s-layer>`_ writes from a model's ``s_layer``
+block. Semolina reads only a member's own tags, not ones it inherits from the view or a
+logical table, and rebuilds the block from them. A tag that doesn't make a valid block for
+that kind of member, such as a ``currency`` kind on a dimension, makes introspection
+raise ``ValueError`` naming the member, rather than leaving the format out. The role
+codegen connects as has to be allowed to read the tags: on Snowflake it calls
+``INFORMATION_SCHEMA.TAG_REFERENCES`` in the view's database, and on Databricks it reads
+the catalog's ``information_schema.column_tags``. If the warehouse refuses the tag lookup,
+introspection raises :py:exc:`~semolina.exceptions.SemolinaIntrospectionError` saying so,
+rather than reporting the view as missing.
+
+A Databricks metric view written by hand has no ``S_LAYER_*`` tags, so a column without
+them gets its ``semantic_format`` from the ``format`` in the view's YAML instead. The
+format type gives the kind: ``number``, ``currency`` (with its ``currency_code``),
+``percentage``, ``byte`` (``bytes``), ``date`` and ``date_time`` (``datetime``). Its
+options give the display hints that have a slot: ``decimal_places`` of type ``exact`` or
+``max``, ``abbreviation`` (``compact`` is ``compact: auto``), ``hide_group_separator`` and
+``date_format``. ``decimal_places`` of type ``all``, ``scientific``, the ``year_week``
+date format, ``leading_zeros`` and ``time_format`` have no slot and aren't read. A numeric
+format on a dimension, a date format on a measure, or a format type Semolina doesn't know
+has no S-LAYER kind, so that column gets no ``semantic_format``. A format that has a kind
+but doesn't make a valid block, such as a ``currency`` with no ``currency_code``, makes
+introspection raise ``ValueError`` naming the member, as an invalid tag does. When a column
+has both, the tags win, because they hold more than ``format`` can (a ``count`` rather than
+a ``number``, say).
+
+On DuckDB the tags come from the ``TAGS`` row of ``DESCRIBE SEMANTIC VIEW``, which
+needs version 0.17.0 or later of the ``semantic_views`` extension. DuckDB matches
+identifiers case-insensitively, so ``s_layer_kind`` is the ``S_LAYER_KIND`` tag, and a
+qualified name such as ``gov.S_LAYER_KIND`` counts by its last part. An earlier extension
+can't store tags, so a model generated with it never gets a ``label=`` or
+``semantic_format=``: you can add them by hand, and ``codegen --check`` leaves them alone
+until the extension can hold them. :ref:`Check the extension's release <howto-backends-duckdb-extension-version>` shows how
+to see which release you have, and how to update it.
+
+dbt-s-layer writes the tags for you. To write them by hand, put a ``WITH TAG`` clause on
+the member. ``S_LAYER_SPEC`` holds the rest of the block as JSON, here the currency under
+its ``value`` slot:
+
+.. code-block:: sql
+
+   CREATE SEMANTIC VIEW sales AS
+   TABLES (s AS sales_data PRIMARY KEY (id))
+   DIMENSIONS (
+       s.country AS s.country WITH TAG (S_LAYER_LABEL = 'Country')
+   )
+   METRICS (
+       s.revenue AS SUM(s.amount) WITH TAG (
+           S_LAYER_LABEL = 'Revenue',
+           S_LAYER_KIND = 'currency',
+           S_LAYER_SPEC = '{"value": {"currency": "USD"}}'
+       )
+   )
+
+``semolina codegen`` turns ``revenue`` into a ``Metric`` with ``label="Revenue"`` and a
+``semantic_format=`` whose ``value`` is ``{"currency": "USD", "kind": "currency"}``, with
+the block's display defaults written out beside it. ``country`` becomes a ``Dimension``
+with ``label="Country"``.
+
+The metadata travels from the warehouse to your model. Change a description in the
+warehouse and regenerate, rather than editing the Python, since ``codegen --check``
+reports committed metadata that no longer matches the warehouse as drift. Formats compare
+by what they mean, so a ``semantic_format=`` that leaves out a default matches the block
+the warehouse holds. See :ref:`howto-codegen-check`.
+
+A docstring you put under a field is yours: nothing reads it, and ``--check`` compares
+only ``description=``. Models generated by earlier releases carry the warehouse's comment
+as such a docstring and have no ``synonyms=`` or class ``description=``, so ``--check``
+reports them as drifted wherever the warehouse records any of these. Models generated from
+a DuckDB view before Semolina 0.10.0 have no ``label=`` or ``semantic_format=`` either, so
+the same goes for a view whose members carry ``S_LAYER_*`` tags. Regenerate them once to
+clear it.
 
 See also
 --------
@@ -442,5 +595,5 @@ See also
 - :ref:`howto-queries` -- use your model to build and execute queries
 - :ref:`howto-filtering` -- filter queries with field operators
 - :ref:`howto-codegen` -- generate models from existing warehouse views
-- :ref:`howto-codegen-check` -- check a committed model for annotation drift
+- :ref:`howto-codegen-check` -- check a committed model for drift from the warehouse
 - :ref:`explanation-type-fidelity` -- which Python type each warehouse column arrives as

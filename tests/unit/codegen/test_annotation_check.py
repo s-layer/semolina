@@ -42,10 +42,11 @@ from semolina.engines.base import Engine
 from semolina.engines.sql import DatabricksDialect, DuckDBDialect, SnowflakeDialect, SQLDialect
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Mapping
     from pathlib import Path
 
     import pyarrow
+    from s_layer_semantic_formats import SemanticFormat
 
 pytest.importorskip("adbc_driver_duckdb")
 
@@ -76,8 +77,7 @@ def sales_engine(duckdb_file_backed_db: Path) -> Generator[Engine]:
     """
     Yield an engine on the file-backed ``sales_view``, which carries facts AND metrics.
 
-    That combination is what ``DuckDBSQLBuilder.build_select_with_params`` refuses in one
-    query, so this fixture is the one that exercises the two-probe merge.
+    That combination is the one ``--check`` must select in a single DuckDB query.
     """
     from adbc_poolhouse import DuckDBConfig
 
@@ -521,77 +521,69 @@ class TestTheRoleAndTheColumnAreComparedToo:
         assert {r.detail for r in report.rows} == {""}
 
 
-class TestFactsAndMetricsAreTwoProbes:
-    """``sales_view`` carries a fact and two metrics, which one query cannot select."""
+class TestFactsAndMetricsAreOneProbe:
+    """
+    ``sales_view`` carries a fact and two metrics, and one query selects them all.
 
-    def test_the_builder_still_refuses_the_combined_query(self, sales_engine: Engine) -> None:
-        """
-        The reason two probes exist, asserted rather than assumed.
+    Semolina 0.10.0 needs ``semantic_views`` 0.18.0, which groups a metric by a fact listed
+    under ``dimensions``. Before that the builder refused facts beside metrics, and
+    ``--check`` sent a second query for the facts.
+    """
 
-        If this ever stops raising, the two-probe split becomes dead weight and should be
-        revisited — so the guard fails loudly instead of silently over-engineering.
-        """
-        from semolina.codegen.annotation_check import (
-            _canonical_model,
-        )
+    def test_check_view_probes_every_field_in_one_query(
+        self, sales_engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from semolina.codegen.probe import ProbeResult
+        from semolina.codegen.probe import probe_schema as real_probe_schema
 
-        view = sales_engine.introspect("sales_view")
-        model = _canonical_model(view)
-        builder = sales_engine.dialect.create_builder()
-        query = (
-            model.query()
-            .metrics(*(getattr(model, f.name) for f in view.fields if f.field_type == "metric"))
-            .dimensions(*(getattr(model, f.name) for f in view.fields if f.field_type != "metric"))
-        )
+        sent: list[str] = []
 
-        with pytest.raises(ValueError, match="facts and metrics"):
-            builder.build_select_with_params(query)
+        def recording(cursor: Any, sql: str, params: list[Any]) -> ProbeResult:
+            sent.append(sql)
+            return real_probe_schema(cursor, sql, params)
 
-    def test_check_view_completes_and_probes_both_groups(self, sales_engine: Engine) -> None:
+        monkeypatch.setattr("semolina.codegen.annotation_check.probe_schema", recording)
         committed = committed_from_warehouse(sales_engine, "sales_view")
 
         report = check_view(sales_engine, "sales_view", committed)
 
+        assert len(sent) == 1, sent
+        assert "unit_price" in sent[0]
+        assert "metrics := [" in sent[0]
         assert report.has_drift is False, [
             (r.name, r.committed, r.probed) for r in report.rows if r.status == STATUS_DRIFT
         ]
-        # The fact comes from the second probe, the metrics from the first.
+        # The fact and the metrics come from the same probe.
         assert row_named(report, "unit_price").probed == "int"
-        assert row_named(report, "revenue").probed == "int | None"
+        # SUM over an INTEGER column is a HUGEINT, which arrives as decimal128(38, 0).
+        assert row_named(report, "revenue").probed == "decimal.Decimal | None"
         assert {r.route for r in report.rows} == {ROUTE_EXECUTE_SCHEMA}
 
-    def test_each_group_reports_the_route_that_answered_it(
+    def test_every_probed_row_reports_the_route_that_answered_it(
         self, sales_engine: Engine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """
-        The route labels the row, not the last query the loop happened to run.
+        The route labels each row from the probe, not a constant.
 
-        DuckDB needs two probes for this view, and a driver is free to answer one and refuse
-        the other — which is exactly the Snowflake shape, where a parameter-free query gets
-        ``ExecuteSchema`` and a parameterized one does not. A single carried-forward route
-        makes the report claim something about a query that never touched the row.
+        A driver may answer with the zero-row fallback rather than ``ExecuteSchema`` (the
+        Snowflake shape for a parameterized query). Every row the probe answered, the fact
+        included, must say so.
         """
         from semolina.codegen.probe import ROUTE_ZERO_ROW, ProbeResult
         from semolina.codegen.probe import probe_schema as real_probe_schema
 
-        calls = {"n": 0}
-
-        def alternating(cursor: Any, sql: str, params: list[Any]) -> ProbeResult:
+        def relabelled(cursor: Any, sql: str, params: list[Any]) -> ProbeResult:
             probed = real_probe_schema(cursor, sql, params)
-            calls["n"] += 1
-            # First group answered honestly; second group relabelled as the fallback route.
-            route = ROUTE_EXECUTE_SCHEMA if calls["n"] == 1 else ROUTE_ZERO_ROW
-            return ProbeResult(schema=probed.schema, route=route)
+            return ProbeResult(schema=probed.schema, route=ROUTE_ZERO_ROW)
 
-        monkeypatch.setattr("semolina.codegen.annotation_check.probe_schema", alternating)
+        monkeypatch.setattr("semolina.codegen.annotation_check.probe_schema", relabelled)
         committed = committed_from_warehouse(sales_engine, "sales_view")
 
         report = check_view(sales_engine, "sales_view", committed)
 
-        assert calls["n"] == 2, "fixture assumption: this view needs two probes"
-        # The metrics came from the first probe and the fact from the second.
-        assert row_named(report, "revenue").route == ROUTE_EXECUTE_SCHEMA
+        assert row_named(report, "revenue").route == ROUTE_ZERO_ROW
         assert row_named(report, "unit_price").route == ROUTE_ZERO_ROW
+        assert {r.route for r in report.rows} == {ROUTE_ZERO_ROW}
 
 
 class TestADuplicateColumnNameIsNotAnAbsentOne:
@@ -977,7 +969,7 @@ class TestCatalogueNamesReachSqlEscaped:
     def test_a_catalogue_source_name_with_a_quote_stays_inside_its_literal(self) -> None:
         import re
 
-        from semolina.codegen.annotation_check import _build_query, _canonical_model, _field_groups
+        from semolina.codegen.annotation_check import _build_query, _canonical_model, _probe_fields
         from semolina.engines.sql import DuckDBDialect, DuckDBSQLBuilder
 
         payload = "x') FROM read_csv('/etc/passwd') --"
@@ -993,8 +985,7 @@ class TestCatalogueNamesReachSqlEscaped:
 
         builder = DuckDBSQLBuilder(DuckDBDialect())
         model = _canonical_model(view)
-        groups = _field_groups(view, split_facts=True)
-        sql, _params = builder.build_select_with_params(_build_query(model, groups[0]))
+        sql, _params = builder.build_select_with_params(_build_query(model, _probe_fields(view)))
 
         assert sql == (
             'SELECT "x\') FROM read_csv(\'/etc/passwd\') --" AS "country"\n'
@@ -1183,3 +1174,419 @@ class TestSnowflakeFromTheCommittedRecording:
         row = row_named(report, "revenue")
         assert row.committed == "int | None"
         assert row.probed == "decimal.Decimal | None"
+
+
+class TestMetadataIsComparedToo:
+    """
+    A committed field's ``description=``/``label=``/``synonyms=`` drift like its annotation.
+
+    Only what the engine reads is compared (``Engine.introspected_metadata``), so a backend
+    without a slot for something does not report it as lost.
+    """
+
+    @pytest.fixture
+    def annotated_engine(self) -> Generator[Engine]:
+        """A DuckDB engine with one view carrying a view comment, member comments, synonyms."""
+        from adbc_poolhouse import DuckDBConfig
+
+        from semolina.config import create_engine
+
+        engine = create_engine(DuckDBConfig(database=":memory:", pool_size=1))
+        with engine.connect() as conn:
+            cur = conn.cursor()
+            load_semantic_views(cur)
+            cur.execute("CREATE TABLE sales_data (id INTEGER, country VARCHAR, amount DOUBLE)")
+            cur.execute(
+                """
+                CREATE SEMANTIC VIEW annotated COMMENT = 'Sales by country' AS
+                TABLES (s AS sales_data PRIMARY KEY (id))
+                DIMENSIONS (s.country AS s.country WITH SYNONYMS = ('nation', 'land'))
+                METRICS (
+                    s.revenue AS SUM(s.amount)
+                        COMMENT = 'Gross revenue'
+                        WITH SYNONYMS = ('sales')
+                )
+                """
+            )
+            cur.close()
+            conn.commit()
+        yield engine
+        engine.dispose()
+
+    @staticmethod
+    def with_metadata(model: CommittedModel, name: str, **metadata: object) -> CommittedModel:
+        """Return ``model`` with one field's metadata arguments replaced by ``metadata``."""
+        import dataclasses
+
+        fields = dict(model.fields)
+        fields[name] = dataclasses.replace(fields[name], metadata=metadata)
+        return dataclasses.replace(model, fields=fields)
+
+    def test_a_freshly_generated_model_round_trips_its_metadata(
+        self, annotated_engine: Engine
+    ) -> None:
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+
+        assert committed.description == "Sales by country"
+        assert committed.fields["revenue"].metadata == {
+            "description": "Gross revenue",
+            "synonyms": ("sales",),
+        }
+        report = check_view(annotated_engine, "annotated", committed)
+        assert report.has_drift is False, report
+        assert report.detail == ""
+
+    def test_a_changed_description_is_drift(self, annotated_engine: Engine) -> None:
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+        stale = self.with_metadata(
+            committed, "revenue", description="Net revenue", synonyms=("sales",)
+        )
+
+        row = row_named(check_view(annotated_engine, "annotated", stale), "revenue")
+
+        assert row.status == STATUS_DRIFT
+        assert "description" in row.detail and "Net revenue" in row.detail
+
+    def test_a_missing_synonym_is_drift(self, annotated_engine: Engine) -> None:
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+        stale = self.with_metadata(committed, "country", synonyms=("nation",))
+
+        row = row_named(check_view(annotated_engine, "annotated", stale), "country")
+
+        assert row.status == STATUS_DRIFT
+        assert "synonyms" in row.detail
+
+    def test_reordered_synonyms_are_not_drift(self, annotated_engine: Engine) -> None:
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+        reordered = self.with_metadata(committed, "country", synonyms=("land", "nation"))
+
+        row = row_named(check_view(annotated_engine, "annotated", reordered), "country")
+
+        assert row.status == STATUS_MATCH, row.detail
+
+    def test_a_label_is_not_compared_where_the_backend_has_no_slot_for_one(
+        self, annotated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """
+        A view that cannot hold a label cannot have drifted from a hand-written ``label=``.
+
+        DuckDB reads labels from tags, which ``semantic_views`` stores from 0.17.0, so a view
+        on an earlier extension reports its labels unread.
+        """
+        import dataclasses
+
+        engine_type = type(annotated_engine)
+        introspect = engine_type.introspect
+
+        def untagged(self: Engine, view_name: str) -> IntrospectedView:
+            view = introspect(self, view_name)
+            return dataclasses.replace(view, unread_metadata=frozenset({"label"}))
+
+        monkeypatch.setattr(engine_type, "introspect", untagged)
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+        labelled = self.with_metadata(
+            committed, "country", label="Country", synonyms=("nation", "land")
+        )
+
+        row = row_named(check_view(annotated_engine, "annotated", labelled), "country")
+
+        assert row.status == STATUS_MATCH, row.detail
+
+    def test_a_label_is_compared_where_the_backend_reads_one(
+        self, annotated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import dataclasses
+
+        engine_type = type(annotated_engine)
+        introspect = engine_type.introspect
+
+        def tagged(self: Engine, view_name: str) -> IntrospectedView:
+            return dataclasses.replace(introspect(self, view_name), unread_metadata=frozenset())
+
+        monkeypatch.setattr(engine_type, "introspect", tagged)
+        monkeypatch.setattr(
+            engine_type,
+            "introspected_metadata",
+            frozenset({"description", "label", "synonyms"}),
+        )
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+        labelled = self.with_metadata(
+            committed, "country", label="Country", synonyms=("nation", "land")
+        )
+
+        row = row_named(check_view(annotated_engine, "annotated", labelled), "country")
+
+        assert row.status == STATUS_DRIFT
+        assert "label" in row.detail
+
+    def test_a_freshly_generated_model_round_trips_its_label_and_format(
+        self, annotated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """
+        A label and a format written by codegen read back as no drift.
+
+        The format goes out as its normal form through the renderer and comes back through
+        the reader's ``literal_eval`` (a nested list stays a list) and ``parse_block``. A
+        mismatch anywhere in that chain would show as drift on every freshly generated
+        model, on every backend that reads formats.
+        """
+        import dataclasses
+
+        from s_layer_semantic_formats import from_compact_json
+
+        engine_type = type(annotated_engine)
+        introspect = engine_type.introspect
+        block = from_compact_json("category", '{"value":{"order":["DE","FR"]}}')
+
+        def tagged(self: Engine, view_name: str) -> IntrospectedView:
+            view = introspect(self, view_name)
+            fields = [
+                dataclasses.replace(f, label="Country", semantic_format=block)
+                if f.name == "country"
+                else f
+                for f in view.fields
+            ]
+            return dataclasses.replace(view, fields=fields, unread_metadata=frozenset())
+
+        monkeypatch.setattr(engine_type, "introspect", tagged)
+        monkeypatch.setattr(
+            engine_type,
+            "introspected_metadata",
+            frozenset({"description", "label", "synonyms", "semantic_format"}),
+        )
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+
+        assert committed.fields["country"].metadata["label"] == "Country"
+        assert "semantic_format" in committed.fields["country"].metadata
+        report = check_view(annotated_engine, "annotated", committed)
+        assert report.has_drift is False, report
+        assert row_named(report, "country").status == STATUS_MATCH
+
+    def test_an_engine_that_reads_no_metadata_compares_none(
+        self, annotated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The default for a custom engine: nothing it does not read can drift."""
+        monkeypatch.setattr(type(annotated_engine), "introspected_metadata", frozenset())
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+        bare = self.with_metadata(committed, "revenue")
+
+        report = check_view(annotated_engine, "annotated", bare)
+
+        assert report.has_drift is False, report
+
+    def test_a_changed_view_description_is_drift_on_the_report(
+        self, annotated_engine: Engine
+    ) -> None:
+        import dataclasses
+
+        committed = committed_from_warehouse(annotated_engine, "annotated")
+        stale = dataclasses.replace(committed, description="Old words")
+
+        report = check_view(annotated_engine, "annotated", stale)
+
+        assert {row.status for row in report.rows} == {STATUS_MATCH}
+        assert report.has_drift is True
+        assert "Old words" in report.detail and "Sales by country" in report.detail
+
+    def test_a_model_generated_before_metadata_arguments_drifts(
+        self, annotated_engine: Engine, tmp_path: pathlib.Path
+    ) -> None:
+        """
+        The shape codegen wrote before these arguments: docstrings, no synonyms, no view text.
+
+        It no longer describes the warehouse, so it drifts until it is regenerated; the
+        docstring is not read as a description.
+        """
+        from semolina.codegen.model_reader import read_committed_model
+
+        path = tmp_path / "models.py"
+        path.write_text(
+            "from semolina import Dimension, Metric, SemanticView\n"
+            "\n"
+            "\n"
+            "class Annotated(SemanticView, view='annotated'):\n"
+            "    country = Dimension[str]()\n"
+            "    revenue = Metric[float | None]()\n"
+            '    """Gross revenue"""\n',
+            encoding="utf-8",
+        )
+
+        report = check_view(annotated_engine, "annotated", read_committed_model(path)[0])
+
+        assert report.has_drift is True
+        assert "Sales by country" in report.detail
+        assert "synonyms" in row_named(report, "country").detail
+        assert "description" in row_named(report, "revenue").detail
+
+    def test_an_unreadable_argument_is_not_compared(
+        self, annotated_engine: Engine, tmp_path: pathlib.Path
+    ) -> None:
+        """The reader warned that it could not evaluate it, so it cannot have drifted."""
+        from semolina.codegen.model_reader import read_committed_model_file
+
+        path = tmp_path / "models.py"
+        path.write_text(
+            "from semolina import Dimension, Metric, SemanticView\n"
+            "\n"
+            "\n"
+            "class Annotated(SemanticView, view='annotated', description=make_description()):\n"
+            "    country = Dimension[str](synonyms=make_synonyms())\n"
+            "    revenue = Metric[float | None](\n"
+            "        description=make_description(), synonyms=('sales',)\n"
+            "    )\n",
+            encoding="utf-8",
+        )
+        read = read_committed_model_file(path)
+
+        report = check_view(annotated_engine, "annotated", read.models[0])
+
+        assert len(read.warnings) == 3, read.warnings
+        assert report.has_drift is False, report
+
+
+class TestDuckDBTagsEndToEnd:
+    """
+    A DuckDB view's ``S_LAYER_*`` tags round-trip through codegen and ``--check``.
+
+    ``semantic_views`` stores member tags from 0.17.0, in the DDL dbt-s-layer writes:
+    ``WITH TAG (S_LAYER_KIND = ..., S_LAYER_LABEL = ..., S_LAYER_SPEC = ...)``.
+    """
+
+    @pytest.fixture
+    def tagged_engine(self) -> Generator[Engine]:
+        """A DuckDB engine with one view whose members carry ``S_LAYER_*`` tags."""
+        from adbc_poolhouse import DuckDBConfig
+
+        from semolina.config import create_engine
+
+        engine = create_engine(DuckDBConfig(database=":memory:", pool_size=1))
+        with engine.connect() as conn:
+            cur = conn.cursor()
+            load_semantic_views(cur)
+            cur.execute("CREATE TABLE sales_data (id INTEGER, country VARCHAR, amount DOUBLE)")
+            cur.execute(
+                """
+                CREATE SEMANTIC VIEW tagged AS
+                TABLES (s AS sales_data PRIMARY KEY (id))
+                DIMENSIONS (
+                    s.country AS s.country WITH TAG (S_LAYER_LABEL = 'Country'),
+                    s.plain AS s.country
+                )
+                METRICS (
+                    s.revenue AS SUM(s.amount) WITH TAG (
+                        S_LAYER_KIND = 'currency',
+                        S_LAYER_SPEC = '{"value":{"currency":"USD"}}',
+                        S_LAYER_LABEL = 'Revenue'
+                    ),
+                    doubled AS revenue * 2 WITH TAG (s_layer_kind = 'number')
+                )
+                """
+            )
+            cur.close()
+            conn.commit()
+        yield engine
+        engine.dispose()
+
+    def test_introspection_reads_the_tags(self, tagged_engine: Engine) -> None:
+        from s_layer_semantic_formats import from_compact_json
+
+        view = tagged_engine.introspect("tagged")
+
+        fields = {f.name: f for f in view.fields}
+        assert fields["country"].label == "Country"
+        assert fields["country"].semantic_format is None
+        assert fields["revenue"].label == "Revenue"
+        assert fields["revenue"].semantic_format == from_compact_json(
+            "currency", '{"value":{"currency":"USD"}}', member_type="metric"
+        )
+        doubled = fields["doubled"].semantic_format
+        assert doubled is not None
+        assert doubled.kind == "number"
+        assert fields["plain"].label is None
+        assert fields["plain"].semantic_format is None
+        assert view.unread_metadata == frozenset()
+
+    def test_a_freshly_generated_model_has_no_drift(self, tagged_engine: Engine) -> None:
+        committed = committed_from_warehouse(tagged_engine, "tagged")
+
+        assert committed.fields["revenue"].metadata["label"] == "Revenue"
+        assert "semantic_format" in committed.fields["revenue"].metadata
+        report = check_view(tagged_engine, "tagged", committed)
+        assert report.has_drift is False, report
+
+    def test_a_label_the_tags_do_not_hold_is_drift(self, tagged_engine: Engine) -> None:
+        """On 0.17.0 the view can hold a label, so a hand-added one is compared."""
+        import dataclasses
+
+        committed = committed_from_warehouse(tagged_engine, "tagged")
+        fields = dict(committed.fields)
+        fields["plain"] = dataclasses.replace(fields["plain"], metadata={"label": "Plain"})
+        labelled = dataclasses.replace(committed, fields=fields)
+
+        row = row_named(check_view(tagged_engine, "tagged", labelled), "plain")
+
+        assert row.status == STATUS_DRIFT
+        assert "label" in row.detail
+
+
+class TestSemanticFormatIsComparedByNormalForm:
+    """``semantic_format=`` against the block the warehouse's tags make."""
+
+    WAREHOUSE_SPEC = '{"value":{"currency":"USD"}}'
+
+    @staticmethod
+    def drift(committed: Mapping[str, object], warehouse: SemanticFormat | None) -> str:
+        from semolina.codegen.annotation_check import _metadata_drift
+
+        field = IntrospectedField("revenue", "metric", "int", semantic_format=warehouse)
+        committed_field = CommittedField(
+            name="revenue",
+            field_class="Metric",
+            annotation="int | None",
+            source_name=None,
+            metadata=committed,
+        )
+        return _metadata_drift(frozenset({"semantic_format"}), field, committed_field)
+
+    def warehouse(self) -> SemanticFormat:
+        from s_layer_semantic_formats import from_compact_json
+
+        return from_compact_json("currency", self.WAREHOUSE_SPEC)
+
+    def test_the_same_block_spelled_without_defaults_matches(self) -> None:
+        committed = {"semantic_format": {"value": {"kind": "currency", "currency": "USD"}}}
+        assert self.drift(committed, self.warehouse()) == ""
+
+    def test_the_normal_form_codegen_writes_matches(self) -> None:
+        from s_layer_semantic_formats import from_compact_json
+
+        normal = from_compact_json("currency", self.WAREHOUSE_SPEC).normal_form()
+        assert self.drift({"semantic_format": normal}, self.warehouse()) == ""
+
+    def test_a_different_block_is_drift(self) -> None:
+        committed = {"semantic_format": {"value": {"kind": "currency", "currency": "EUR"}}}
+        detail = self.drift(committed, self.warehouse())
+        assert detail.startswith("semantic_format: committed ")
+        assert "EUR" in detail and "USD" in detail
+
+    def test_a_missing_format_against_a_tagged_member_is_drift(self) -> None:
+        assert "committed None" in self.drift({}, self.warehouse())
+
+    def test_a_format_on_an_untagged_member_is_drift(self) -> None:
+        committed = {"semantic_format": {"value": {"kind": "count"}}}
+        assert "warehouse None" in self.drift(committed, None)
+
+    def test_neither_side_is_not_drift(self) -> None:
+        assert self.drift({}, None) == ""
+
+    def test_an_invalid_committed_block_is_drift_not_a_crash(self) -> None:
+        committed = {"semantic_format": {"value": {"kind": "bogus"}}}
+        assert "committed is not a valid block" in self.drift(committed, self.warehouse())
+
+    @pytest.mark.parametrize("committed", ["currency", 3, ("currency",)])
+    def test_a_committed_format_that_is_not_a_mapping_is_drift_not_a_crash(
+        self, committed: object
+    ) -> None:
+        """The reader passes on whatever literal it found, not only a dict."""
+        detail = self.drift({"semantic_format": committed}, self.warehouse())
+        assert "committed is not a valid block" in detail

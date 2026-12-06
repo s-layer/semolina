@@ -763,6 +763,8 @@ def _render_check_report(report: ViewCheckReport, class_name: str | None = None)
     # Drift the two annotation columns cannot show — a changed role, a stale `source=` —
     # printed under the table rather than as a sixth column, which would push the
     # annotations into wrapping on a normal terminal for the sake of a usually-empty cell.
+    if report.detail:
+        _stderr.print(_labelled("Detail:", "yellow", f" (view): {report.detail}"))
     for row in report.rows:
         if row.detail:
             _stderr.print(_labelled("Detail:", "yellow", f" {row.name}: {row.detail}"))
@@ -956,10 +958,10 @@ def codegen(
         typer.Option(
             "--check",
             help=(
-                "Report whether a committed model's annotations still match the warehouse's "
-                "current result schema. Writes nothing to stdout; exits 5 on drift, or 6 "
-                "when a view's probe failed and it compared against warehouse metadata. "
-                "Reads the file --output names."
+                "Report whether a committed model still matches the warehouse: its "
+                "annotations, roles, columns and metadata arguments. Writes nothing to "
+                "stdout; exits 5 on drift, or 6 when a view's probe failed and it compared "
+                "against warehouse metadata. Reads the file --output names."
             ),
         ),
     ] = False,

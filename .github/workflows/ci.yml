@@ -34,10 +34,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -62,10 +62,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -83,10 +83,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -124,10 +124,10 @@ jobs:
       # tests/unit/test_scope_fence.py, which diffed the branch against a hard-coded commit;
       # that file is gone and nothing else in the suite reads git history.
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -181,14 +181,14 @@ jobs:
       - name: Post coverage comment
         if: github.event_name == 'pull_request' && matrix.python-version == '3.11'
         continue-on-error: true
-        uses: MishaKav/pytest-coverage-comment@v1.12.3
+        uses: MishaKav/pytest-coverage-comment@v1.13.1
         with:
           pytest-xml-coverage-path: coverage.xml
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: coverage-${{ matrix.python-version }}
           path: coverage.xml
@@ -198,10 +198,13 @@ jobs:
       # No marker filter: `-m duckdb` skipped the three model-translation tests in
       # src/semolina_jaffle_shop/, so they ran under `just test` and never in CI. Keep
       # this in step with the `test` recipe in the justfile (REL-05).
+      # -p ci_skips: a skip fails this suite under CI too (tests/ci_skips.py).
       - name: Test semolina-jaffle-shop
+        env:
+          PYTHONPATH: ${{ github.workspace }}/tests
         run: |
           cd semolina-jaffle-shop
-          uv run pytest
+          uv run pytest -p ci_skips
 
       - name: Prune cache
         if: always()
@@ -219,14 +222,14 @@ jobs:
     # -W turns warnings into errors, and conf.py sets nitpicky = True.
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           # sphinx-autoapi reads src/semolina and conf.py derives the version from package
           # metadata; full history costs nothing here and keeps this identical to docs.yml.
           fetch-depth: 0
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -246,10 +249,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"

@@ -218,6 +218,11 @@ inside the block, and under ``anyio.fail_after()``, it is the loop's own cancell
 A cancelled ``aexecute()`` raises rather than handing back a cursor. There is no half-open
 cursor left over to find and close, and the ``async with`` above never starts.
 
+Keep the fetch inside the time budget too, as the snippet does. Some drivers stream: DuckDB
+2.0 returns from ``aexecute()`` as soon as the statement is prepared and runs the query while
+the rows are fetched, so a budget around ``aexecute()`` alone would cover almost none of the
+work.
+
 The work stops in the warehouse, not only in your process. While the worker thread is still
 inside the driver, adbc-poolhouse calls ``adbc_cancel`` on the connection from inside a
 shield, so the statement is aborted rather than left to finish for nobody: a cancelled
@@ -239,7 +244,7 @@ cancellation you need to see.
 .. note::
 
    Aborting a ``semantic_view()`` query on DuckDB needs the ``semantic_views`` community
-   extension at 0.12.0 or newer, which is what the pinned ``duckdb==1.5.6`` in the
+   extension at 0.12.0 or newer, which is what the pinned ``duckdb==2.0.0`` in the
    ``semolina[duckdb]`` extra installs. Builds below that floor evaluated the inner query on a
    separate client context, where DuckDB's per-context interrupt flag was never read, so a
    cancelled aggregate finished its work first and only then reported the interrupt.
@@ -404,6 +409,8 @@ See :ref:`howto-connection-pools` for sizing the pool so this stays rare.
    :py:meth:`Engine.introspect() <semolina.engines.base.Engine.introspect>` raises it, for
    :ref:`howto-codegen`, so nothing on the query path does.
 
+.. _howto-web-api-errors:
+
 Catch Semolina's own errors in one place
 ----------------------------------------
 
@@ -424,6 +431,13 @@ be reached.
 Each error also keeps the base class it had before ``SemolinaError`` existed: three of the
 four above are still :py:class:`RuntimeError`, and the unregistered engine is still
 :py:class:`ValueError`. An ``except`` clause written for an earlier release keeps matching.
+
+One ``SemolinaError`` is the client's fault.
+:py:exc:`~semolina.exceptions.SemolinaSpecError` comes from building a query out of field
+names and plain data with :mod:`semolina.spec` (see :ref:`howto-query-by-name`), and it
+means the request named a field the model doesn't have or sent data of the wrong shape.
+Answer it with a ``400`` and its message, which names the bad value and what to send
+instead. It is also a :py:class:`ValueError`.
 
 Mistakes in how a query is built, such as passing a string to ``.limit()`` or a dimension to
 ``.metrics()``, raise the builtin :py:class:`TypeError` or :py:class:`ValueError` instead.
@@ -451,6 +465,9 @@ Put together, each failure maps to one status:
      - ``503`` or ``500``
      - The warehouse rejected the statement. ``500`` unless you have observed which
        subclasses your driver raises for transient failures
+   * - :py:exc:`~semolina.exceptions.SemolinaSpecError`
+     - ``400``
+     - The request's query data names an unknown field or has the wrong shape
    * - Any other :py:exc:`~semolina.exceptions.SemolinaError`
      - ``500``
      - Your service is misconfigured or has a bug
@@ -464,6 +481,8 @@ lands there too. The order matters at the end:
 :py:exc:`~semolina.exceptions.SemolinaEngineNotRegisteredError` is also a
 :py:class:`ValueError`, so ``except SemolinaError`` has to come before
 ``except (TypeError, ValueError)`` or a missing engine would read as the client's fault.
+``except SemolinaSpecError`` has to come before ``except SemolinaError``, or a client's
+typo would read as your bug.
 
 .. code-block:: python
 
@@ -473,7 +492,11 @@ lands there too. The order matters at the end:
    from fastapi import HTTPException
    from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-   from semolina import SemolinaConnectionError, SemolinaError
+   from semolina import (
+       SemolinaConnectionError,
+       SemolinaError,
+       SemolinaSpecError,
+   )
 
    logger = logging.getLogger(__name__)
 
@@ -501,6 +524,10 @@ lands there too. The order matters at the end:
        raise HTTPException(
            status_code=500, detail="Internal error"
        )
+   except SemolinaSpecError as exc:
+       # Only raised when the query is built from request data
+       # with semolina.spec, such as build_query(Sales, body).
+       raise HTTPException(status_code=400, detail=str(exc))
    except SemolinaError:
        logger.exception("Semolina refused the query")
        raise HTTPException(

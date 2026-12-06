@@ -54,6 +54,12 @@ for the types ``sales_data`` lacks:
 as dimensions and the measures ``total_price`` (SUM(price)), ``avg_price`` (AVG(price))
 and ``total_qty`` (SUM(qty)).
 
+Both fixtures also create ``orders_data`` and its view ``orders_view``, for the time grain
+tests. ``ordered_at`` is a timestamp without time zone and ``ordered_on`` its date; the
+view has both as dimensions and the measure ``revenue`` (SUM(amount)). The rows are
+:data:`orders.ORDERS_ROWS`, chosen to straddle a second, minute, hour, day, ISO week
+(Sunday to Monday), month, quarter and year boundary.
+
 ``is_online`` was added after the first cassettes were recorded. Adding a column changes
 no other query's SQL or rows, so those cassettes still hold; the boolean and NULL tests
 that use it were recorded against this table.
@@ -170,7 +176,8 @@ def snowflake_engine(
 
     if _is_recording(request):
         import snowflake.connector
-        from _recording import snowflake_query_config
+        from _recording import TAGGED_REVENUE_SPEC, snowflake_query_config
+        from orders import orders_values_sql
 
         from semolina.config import warehouse_config
 
@@ -233,6 +240,56 @@ def snowflake_engine(
                     " TABLES (sales_data)"
                     " DIMENSIONS (sales_data.country AS country)"
                     ' METRICS (sales_data."gross" AS SUM(revenue))'
+                )
+                # Comments and synonyms, at member and view level, for the metadata
+                # introspection reads. Its own view, so sales_view's cassettes stay valid.
+                cur.execute(
+                    "CREATE SEMANTIC VIEW annotated_view"
+                    " TABLES (sales_data)"
+                    " DIMENSIONS"
+                    " (sales_data.country AS country"
+                    " WITH SYNONYMS = ('nation', 'land') COMMENT = 'Ship-to country',"
+                    " sales_data.region AS region)"
+                    " METRICS"
+                    " (sales_data.revenue AS SUM(revenue)"
+                    " WITH SYNONYMS = ('sales') COMMENT = 'Gross revenue')"
+                    " COMMENT = 'Sales by country'"
+                )
+                # S-LAYER tags on members, as dbt-s-layer writes them: fully qualified tag
+                # names, member clause order AS / SYNONYMS / TAG / COMMENT, and one derived
+                # metric, which TAG_REFERENCES names on the view rather than on a table.
+                tag = f"{session_database}.{schema_name}"
+                for name in ("S_LAYER_KIND", "S_LAYER_LABEL", "S_LAYER_SPEC"):
+                    cur.execute(f"CREATE TAG {tag}.{name}")
+                cur.execute(
+                    "CREATE SEMANTIC VIEW tagged_view"
+                    " TABLES (sales_data)"
+                    " DIMENSIONS"
+                    " (sales_data.country AS country"
+                    f" WITH TAG ({tag}.S_LAYER_KIND = 'category',"
+                    f" {tag}.S_LAYER_LABEL = 'Country'),"
+                    " sales_data.region AS region)"
+                    " METRICS"
+                    " (sales_data.revenue AS SUM(revenue)"
+                    f" WITH TAG ({tag}.S_LAYER_KIND = 'currency',"
+                    f" {tag}.S_LAYER_LABEL = 'Revenue',"
+                    f""" {tag}.S_LAYER_SPEC = '{TAGGED_REVENUE_SPEC}'),"""
+                    " sales_data.cost AS SUM(cost),"
+                    " margin AS sales_data.revenue - sales_data.cost"
+                    f" WITH TAG ({tag}.S_LAYER_KIND = 'number'))"
+                )
+                cur.execute(
+                    "CREATE TABLE orders_data"
+                    " (ordered_at TIMESTAMP_NTZ, ordered_on DATE, amount NUMBER)"
+                )
+                cur.execute(f"INSERT INTO orders_data VALUES {orders_values_sql()}")
+                cur.execute(
+                    "CREATE SEMANTIC VIEW orders_view"
+                    " TABLES (orders_data)"
+                    " DIMENSIONS"
+                    " (orders_data.ordered_at AS ordered_at,"
+                    " orders_data.ordered_on AS ordered_on)"
+                    " METRICS (orders_data.revenue AS SUM(amount))"
                 )
         except Exception as e:
             pytest.fail(f"Failed to create Snowflake integration test schema/objects: {e}")
@@ -306,6 +363,8 @@ def databricks_engine(
 
     if _is_recording(request):
         import databricks.sql
+        from _recording import TAGGED_REVENUE_SPEC
+        from orders import orders_values_sql
 
         from semolina.config import warehouse_config
 
@@ -392,6 +451,122 @@ def databricks_engine(
                     "    expr: AVG(price)\n"
                     "  - name: total_qty\n"
                     "    expr: SUM(qty)\n"
+                    "$$"
+                )
+                # Comments, display names and synonyms, at member and view level, for the
+                # metadata introspection reads. Its own view, so sales_view's cassettes
+                # stay valid.
+                cur.execute(
+                    f"CREATE OR REPLACE VIEW {catalog}.{schema_name}.annotated_view"
+                    " WITH METRICS LANGUAGE YAML AS $$\n"
+                    "version: 1.1\n"
+                    "comment: Sales by country\n"
+                    f"source: {catalog}.{schema_name}.sales_data\n"
+                    "dimensions:\n"
+                    "  - name: country\n"
+                    "    expr: country\n"
+                    "    comment: Ship-to country\n"
+                    "    display_name: Country\n"
+                    "    synonyms: [nation, land]\n"
+                    "  - name: region\n"
+                    "    expr: region\n"
+                    "measures:\n"
+                    "  - name: revenue\n"
+                    "    expr: SUM(revenue)\n"
+                    "    comment: Gross revenue\n"
+                    "    display_name: Revenue\n"
+                    "    synonyms: [sales]\n"
+                    "$$"
+                )
+                # S-LAYER kind and spec as Unity Catalog column tags, as dbt-s-layer sets
+                # them after each build; the label stays in the native display_name.
+                cur.execute(
+                    f"CREATE OR REPLACE VIEW {catalog}.{schema_name}.tagged_view"
+                    " WITH METRICS LANGUAGE YAML AS $$\n"
+                    "version: 1.1\n"
+                    f"source: {catalog}.{schema_name}.sales_data\n"
+                    "dimensions:\n"
+                    "  - name: country\n"
+                    "    expr: country\n"
+                    "    display_name: Country\n"
+                    "  - name: region\n"
+                    "    expr: region\n"
+                    "measures:\n"
+                    "  - name: revenue\n"
+                    "    expr: SUM(revenue)\n"
+                    "    display_name: Revenue\n"
+                    "$$"
+                )
+                cur.execute(
+                    f"ALTER TABLE {catalog}.{schema_name}.tagged_view ALTER COLUMN revenue"
+                    " SET TAGS ('S_LAYER_KIND' = 'currency',"
+                    f" 'S_LAYER_SPEC' = '{TAGGED_REVENUE_SPEC}')"
+                )
+                cur.execute(
+                    f"ALTER TABLE {catalog}.{schema_name}.tagged_view ALTER COLUMN country"
+                    " SET TAGS ('S_LAYER_KIND' = 'category')"
+                )
+                cur.execute(
+                    f"CREATE TABLE {catalog}.{schema_name}.orders_data"
+                    " (ordered_at TIMESTAMP_NTZ, ordered_on DATE, amount BIGINT)"
+                )
+                cur.execute(
+                    f"INSERT INTO {catalog}.{schema_name}.orders_data VALUES {orders_values_sql()}"
+                )
+                # Native YAML 1.1 formats and no S_LAYER tags: a metric view written by
+                # hand, whose semantic formats come from ``format`` alone.
+                cur.execute(
+                    f"CREATE OR REPLACE VIEW {catalog}.{schema_name}.formatted_view"
+                    " WITH METRICS LANGUAGE YAML AS $$\n"
+                    "version: 1.1\n"
+                    f"source: {catalog}.{schema_name}.orders_data\n"
+                    "dimensions:\n"
+                    "  - name: ordered_on\n"
+                    "    expr: ordered_on\n"
+                    "    format:\n"
+                    "      type: date\n"
+                    "      date_format: year_month_day\n"
+                    "  - name: ordered_at\n"
+                    "    expr: ordered_at\n"
+                    "    format:\n"
+                    "      type: date_time\n"
+                    "      date_format: locale_short_month\n"
+                    "      time_format: locale_hour_minute\n"
+                    "measures:\n"
+                    "  - name: revenue\n"
+                    "    expr: SUM(amount)\n"
+                    "    format:\n"
+                    "      type: currency\n"
+                    "      currency_code: EUR\n"
+                    "      decimal_places:\n"
+                    "        type: exact\n"
+                    "        places: 2\n"
+                    "      abbreviation: compact\n"
+                    "  - name: order_count\n"
+                    "    expr: COUNT(1)\n"
+                    "    format:\n"
+                    "      type: number\n"
+                    "      decimal_places:\n"
+                    "        type: max\n"
+                    "        places: 0\n"
+                    "      hide_group_separator: true\n"
+                    "  - name: plain_total\n"
+                    "    expr: SUM(amount)\n"
+                    "$$"
+                )
+                cur.execute(
+                    f"CREATE OR REPLACE VIEW {catalog}.{schema_name}.orders_view"
+                    " WITH METRICS LANGUAGE YAML AS $$\n"
+                    "version: 1.1\n"
+                    f"source: {catalog}.{schema_name}.orders_data\n"
+                    "dimensions:\n"
+                    "  - name: ordered_at\n"
+                    "    expr: ordered_at\n"
+                    "  - name: ordered_on\n"
+                    "    expr: ordered_on\n"
+                    "measures:\n"
+                    "  - name: revenue\n"
+                    "    expr: SUM(amount)\n"
                     "$$"
                 )
         except Exception as e:

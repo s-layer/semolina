@@ -350,10 +350,12 @@ def describe_raw_types(
     """
     Read the raw warehouse type of each field, before any Semolina mapping is applied.
 
-    Re-runs the same ``DESCRIBE SELECT * FROM semantic_view(...)`` statement
-    ``DuckDBEngine.introspect`` runs, and keeps column 1 verbatim. The raw type is captured
-    here rather than parsed back out of the ``TODO: `` prefix, because that prefix only
-    survives for types the map has no entry for — raw and mapped are two separate values.
+    Runs the ``DESCRIBE SELECT * FROM semantic_view(...)`` statement ``DuckDBEngine.introspect``
+    falls back to, and keeps column 1 verbatim. From ``semantic_views`` v0.14.0 introspection
+    takes its types from ``DESCRIBE SEMANTIC VIEW`` instead, so this is an independent read
+    that :func:`measure_duckdb` checks against ``IntrospectedField.raw_type``. The raw type
+    is captured here rather than parsed back out of the ``TODO: `` prefix, because that prefix
+    only survives for types the map has no entry for — raw and mapped are two separate values.
 
     Args:
         cursor: An ADBC DBAPI cursor.
@@ -686,8 +688,8 @@ def probe_sql_for(field_name: str) -> tuple[str, list[Any]]:
     Build the probe SQL for one metric through Semolina's own DuckDB builder.
 
     Built rather than pasted so the probe measures the statement a user's query produces.
-    Probing through ``semantic_view(...)`` matters: a hand-written ``SELECT SUM(...)`` over
-    the base table reports types the extension casts away before users ever see them.
+    Probing through ``semantic_view(...)`` matters: the extension, not a hand-written
+    ``SELECT SUM(...)`` over the base table, decides the types users actually see.
 
     This is the *minimal* query for a single metric, quoted in the artifact's named
     disagreements. :func:`probe_sql_all` is what the comparison table is measured through.
@@ -896,6 +898,14 @@ def measure_duckdb() -> DuckDBMeasurement:
                 }
                 for field_name in DUCKDB_PROBE_FIELDS:
                     introspected = by_name[field_name]
+                    if introspected.raw_type != raw_types[field_name]:
+                        # The mapped annotation was made from `raw_type`; recording a raw type
+                        # from another route beside it would pair two types nobody compared.
+                        msg = (
+                            f"{field_name}: introspection typed it {introspected.raw_type!r}, "
+                            f"but DESCRIBE SELECT reports {raw_types[field_name]!r}"
+                        )
+                        raise RuntimeError(msg)
                     mapped = introspected.data_type or ""
                     value_type = value_types[field_name]
                     rows.append(
@@ -1381,14 +1391,12 @@ def render_disagreements(rows: Sequence[FidelityRow], evidence: ProbeEvidence) -
         "would get one of these two wrong whichever width it picked."
     )
     lines += _paragraph(
-        "**The trap this row encodes.** A hand-written "
-        "`SELECT SUM(order_count) FROM type_fidelity_orders` over that same column measures "
-        "`decimal128(38, 0)` and arrives as `decimal.Decimal`, because plain DuckDB sums an "
-        "`INTEGER` into a `HUGEINT`. Through `semantic_view(...)` the extension casts down and "
-        f"the user receives {arrow('total_order_count')} -> {python('total_order_count')}. "
-        "Probing outside `semantic_view(...)` would record a type nobody ever receives, so "
-        "`tests/unit/test_type_fidelity_duckdb.py` asserts both halves and the probe cannot be "
-        "moved onto the wrong path unnoticed."
+        "**What this row encodes.** Plain DuckDB sums an `INTEGER` into a `HUGEINT`, which "
+        "arrives over Arrow as `decimal128(38, 0)`. Since `semantic_views` 0.16.0 a "
+        "`semantic_view(...)` query keeps DuckDB's own result types, so the user receives "
+        f"{arrow('total_order_count')} -> {python('total_order_count')} there too. Earlier "
+        "builds narrowed the sum to `BIGINT`, so a model generated against them annotated this "
+        "metric `int`."
     )
 
     lines += [f"### 4. {DISAGREEMENT_HEADINGS[3]}", ""]
