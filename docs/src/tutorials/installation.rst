@@ -221,7 +221,7 @@ The ``all`` extra covers all four, alongside ``async`` and every backend.
 
 Each extra sets a minimum version rather than a pin, so a later compatible
 release can land in your environment without waiting for a Semolina release:
-``pyarrow>=17.0.0``, ``polars>=1.0.0``, ``pandas>=2.0.0``, ``arrowmodel>=1.0.0``.
+``pyarrow>=17.0.0``, ``polars>=1.3.0``, ``pandas>=2.2.2``, ``arrowmodel>=1.0.0``.
 
 If you call one of these methods without its extra installed, Semolina raises
 :py:exc:`~semolina.exceptions.SemolinaMissingDependencyError` and names the package to
