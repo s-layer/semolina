@@ -25,3 +25,9 @@ updates:
       # ships. Dependabot must not propose duckdb bumps (they break CI's
       # extension-cache warm step).
       - dependency-name: "duckdb"
+      # uv_build is a [build-system] requirement, which uv.lock doesn't record.
+      # When a release fell outside its range, Dependabot found no "previous
+      # version" for it and skipped the whole python-uv group, so from June to
+      # December 2026 this repo got no uv update PRs at all. The range is now
+      # <1.0.0 like the other s-layer repos; bump it by hand when uv_build 1.0 ships.
+      - dependency-name: "uv-build"

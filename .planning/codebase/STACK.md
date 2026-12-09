@@ -53,7 +53,7 @@
 - Hosted at: `https://anentropic.github.io/cubano/`
 
 **Build:**
-- `uv_build>=0.9.18,<0.11.0` - Build backend (both main package and workspace member)
+- `uv_build>=0.9.18,<1.0.0` - Build backend (both main package and workspace member)
 
 ## Key Dependencies
 
