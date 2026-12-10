@@ -97,6 +97,32 @@ jobs:
       - name: Run ruff format
         run: uv run ruff format --check
 
+  pre-commit:
+    name: Pre-commit hooks (prek)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    # The rest of .pre-commit-config.yaml: whitespace, uv-lock, shellcheck,
+    # blacken-docs and sphinx-lint. Until 2026-12 nothing ran these in CI. ruff and
+    # basedpyright are skipped because the jobs above already run them.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install prek
+        run: uv tool install prek
+
+      - name: Run pre-commit hooks
+        env:
+          SKIP: ruff,ruff-format,basedpyright,basedpyright-jaffle-shop
+        run: prek run --all-files --show-diff-on-failure
+
   test:
     name: Test with pytest
     runs-on: ubuntu-latest
