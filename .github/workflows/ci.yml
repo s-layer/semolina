@@ -294,6 +294,11 @@ jobs:
       - name: Sync docs dependencies
         run: uv sync --locked --group docs
 
+      # Also a pre-commit hook; CI doesn't run prek, so it runs here too. Same version
+      # and checkers as .pre-commit-config.yaml.
+      - name: Lint reST
+        run: uvx sphinx-lint@1.1.0 --enable default-role,triple-backticks docs/src
+
       - name: Build docs
         run: uv run sphinx-build -W docs/src docs/_build
 
