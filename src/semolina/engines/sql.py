@@ -360,8 +360,10 @@ class SQLDialect(ABC):
         filter value when :attr:`supports_parameterized_queries` is ``False``,
         every value in a ``to_sql()`` preview, DuckDB's ``where_clause``, and
         the ``ESCAPE`` character of a LIKE lookup. This is the single audited
-        SQL-literal escaping site; subclasses override it for dialect-specific
-        string escaping rules.
+        SQL-literal escaping site. A dialect changes how a string is escaped by
+        overriding :meth:`escape_string_text` and how a boolean is spelled by
+        overriding :meth:`render_bool`; an override of this method handles the
+        dialect's extra value types and then calls ``super()``.
 
         Standard SQL escaping: a single quote is escaped by doubling it.
 
@@ -391,7 +393,7 @@ class SQLDialect(ABC):
         if value is None:
             return "NULL"
         if isinstance(value, bool):
-            return "TRUE" if value else "FALSE"
+            return self.render_bool(value)
         if isinstance(value, float) and not math.isfinite(value):
             msg = f"Cannot render non-finite float as a SQL literal: {value!r}."
             raise ValueError(msg)
@@ -432,8 +434,35 @@ class SQLDialect(ABC):
                 f"Add handling in render_literal() for this type."
             )
             raise NotImplementedError(msg)
-        escaped = text.replace("'", "''")
-        return f"{prefix}'{escaped}'"
+        return f"{prefix}'{self.escape_string_text(text)}'"
+
+    def render_bool(self, value: bool) -> str:
+        """
+        Spell a boolean as a SQL literal.
+
+        Args:
+            value: The boolean.
+
+        Returns:
+            ``TRUE`` or ``FALSE``.
+        """
+        return "TRUE" if value else "FALSE"
+
+    def escape_string_text(self, text: str) -> str:
+        """
+        Escape the text that goes between the single quotes of a string literal.
+
+        :meth:`render_literal` passes every quoted literal's text through here: a
+        string's, a UUID's and the body of a ``DATE``, ``TIMESTAMP`` or ``TIME``
+        literal. Standard SQL doubles a single quote.
+
+        Args:
+            text: The unescaped text.
+
+        Returns:
+            The text with each single quote doubled.
+        """
+        return text.replace("'", "''")
 
     @property
     @abstractmethod
@@ -703,13 +732,26 @@ class SnowflakeDialect(SQLDialect):
             The literal, as :meth:`SQLDialect.render_literal` renders it, with a string's
             backslashes doubled and an aware datetime cast to ``TIMESTAMP_TZ``.
         """
-        if isinstance(value, str):
-            value = value.replace("\\", "\\\\")
         if isinstance(value, datetime.datetime) and value.tzinfo is not None:
             # A bare TIMESTAMP literal is TIMESTAMP_NTZ under Snowflake's default mapping,
             # which drops the Z and reads the value in the session's time zone.
             return f"'{_timestamp_literal_text(value)}'::TIMESTAMP_TZ"
         return super().render_literal(value)
+
+    def escape_string_text(self, text: str) -> str:
+        r"""
+        Double a string's backslashes, then its single quotes.
+
+        A Snowflake single-quoted string reads the backslash as an escape, so ``a\b``
+        becomes ``a\\b`` before the standard quote doubling.
+
+        Args:
+            text: The unescaped text.
+
+        Returns:
+            The text with backslashes doubled, then single quotes doubled.
+        """
+        return super().escape_string_text(text.replace("\\", "\\\\"))
 
     def quote_identifier(self, name: str) -> str:
         """
@@ -825,75 +867,60 @@ class DatabricksDialect(SQLDialect):
     """
 
     def render_literal(self, value: Any) -> str:
-        r"""
-        Render a Python value as a safe Spark-SQL literal.
+        """
+        Render a Python value as a Spark-SQL literal.
 
-        Spark SQL treats the backslash as an escape character inside string
-        literals, so a backslash is doubled (``\`` -> ``\\``) *before* the
-        single quote is escaped (``'`` -> ``\'``). Doing this in the wrong
-        order would corrupt a value containing both characters.
+        Spark SQL has no ``TIME`` type, so a time of day is refused; every other value is
+        rendered by :meth:`SQLDialect.render_literal`, with Spark's spelling of a boolean
+        (:meth:`render_bool`) and of an escaped string (:meth:`escape_string_text`).
 
         Args:
-            value: The Python value to render (str, int, float, bool,
-                ``decimal.Decimal``, ``datetime.date``, ``datetime.datetime``,
-                ``uuid.UUID``, a numpy scalar of any of these, or None).
+            value: The Python value to render; see :meth:`SQLDialect.render_literal`.
 
         Returns:
-            A SQL literal: ``NULL`` for None, lowercase ``true``/``false`` for
-            bool, the unquoted number for int/float, the bare fixed-point
-            digits for a Decimal (already a Spark DECIMAL, so no CAST),
-            ``DATE 'yyyy-mm-dd'`` for a date,
-            ``TIMESTAMP 'yyyy-mm-ddThh:mm:ss'`` for a datetime (aware values
-            normalized to UTC and suffixed ``Z``), or a single-quoted string
-            with backslashes and single quotes backslash-escaped.
+            The literal, as :meth:`SQLDialect.render_literal` renders it, with lowercase
+            ``true``/``false`` and backslash-escaped strings.
 
         Raises:
-            ValueError: If the value is a non-finite float (inf/-inf/nan) or a
-                non-finite Decimal (NaN/Infinity), neither of which has a valid
-                SQL numeric-literal form.
-            NotImplementedError: If the value type is not supported (a numpy
-                ``datetime64`` or ``timedelta64`` included), so the caller fails
-                loudly rather than emitting mis-escaped SQL.
+            ValueError: As :meth:`SQLDialect.render_literal`.
+            NotImplementedError: For a ``datetime.time``, and as
+                :meth:`SQLDialect.render_literal`.
         """
-        value = _python_scalar(value)
-        if value is None:
-            return "NULL"
-        if isinstance(value, bool):
-            return "true" if value else "false"
-        if isinstance(value, float) and not math.isfinite(value):
-            msg = f"Cannot render non-finite float as a SQL literal: {value!r}."
-            raise ValueError(msg)
-        if isinstance(value, int | float):
-            # A subclass's repr() is its own (an IntEnum member's is <Tier.GOLD: 1>).
-            return repr(int(value) if isinstance(value, int) else float(value))
-        if isinstance(value, decimal.Decimal):
-            if value.is_nan() or value.is_infinite():
-                msg = f"Cannot render non-finite Decimal as a SQL literal: {value!r}."
-                raise ValueError(msg)
-            # Fixed-point, never str(): a D suffix or an exponent is what makes
-            # a fractional literal a DOUBLE in Spark SQL, and a bare fractional
-            # literal is already DECIMAL -- so no CAST wrapper is needed.
-            return format(value, "f")
-        # datetime is tested BEFORE date: datetime.datetime subclasses
-        # datetime.date, exactly as bool subclasses int above. A date-first
-        # branch would silently truncate a timestamp to a whole day.
-        if isinstance(value, datetime.datetime):
-            prefix, text = "TIMESTAMP ", _timestamp_literal_text(value)
-        elif isinstance(value, datetime.date):
-            prefix, text = "DATE ", value.isoformat()
-        elif isinstance(value, uuid.UUID):
-            prefix, text = "", str(value)
-        elif isinstance(value, str):
-            prefix, text = "", value
-        else:
-            type_name = type(cast("object", value)).__name__
+        if isinstance(value, datetime.time):
             msg = (
-                f"Cannot render SQL literal for unsupported type: {type_name}. "
-                f"Add handling in render_literal() for this type."
+                "Cannot render SQL literal for unsupported type: time. Spark SQL has no TIME type."
             )
             raise NotImplementedError(msg)
-        escaped = text.replace("\\", "\\\\").replace("'", "\\'")
-        return f"{prefix}'{escaped}'"
+        return super().render_literal(value)
+
+    def render_bool(self, value: bool) -> str:
+        """
+        Spell a boolean the way Spark SQL does.
+
+        Args:
+            value: The boolean.
+
+        Returns:
+            Lowercase ``true`` or ``false``.
+        """
+        return "true" if value else "false"
+
+    def escape_string_text(self, text: str) -> str:
+        r"""
+        Backslash-escape a Spark-SQL string literal's text.
+
+        Spark SQL treats the backslash as an escape character inside string literals, so a
+        backslash is doubled (``\`` -> ``\\``) *before* the single quote is escaped
+        (``'`` -> ``\'``). Doing this in the wrong order would corrupt a value containing
+        both characters.
+
+        Args:
+            text: The unescaped text.
+
+        Returns:
+            The text with backslashes doubled, then single quotes backslash-escaped.
+        """
+        return text.replace("\\", "\\\\").replace("'", "\\'")
 
     @property
     def placeholder(self) -> str:
