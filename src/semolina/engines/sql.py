@@ -586,6 +586,22 @@ class SQLDialect(ABC):
         """
         ...
 
+    def column_name(self, name: str, source: str | None) -> str:
+        """
+        Resolve the SQL column a field reads: its ``source`` verbatim, or its folded name.
+
+        The one rule the SELECT list, every filter and ``semolina codegen --check`` share,
+        so a predicate can never name a different column from the one the query selects.
+
+        Args:
+            name: The Python field name.
+            source: The field's ``source=`` override, or None.
+
+        Returns:
+            ``source`` when set, otherwise :meth:`normalize_identifier` of ``name``.
+        """
+        return source if source is not None else self.normalize_identifier(name)
+
     def quote_table_name(self, name: str) -> str:
         """
         Fold and quote a (possibly schema-qualified) table or view name.
@@ -1194,9 +1210,7 @@ class SQLBuilder:
             SQL column name to use in generated SQL.
         """
         assert field.name is not None
-        if field.source is not None:
-            return field.source
-        return self.dialect.normalize_identifier(field.name)
+        return self.dialect.column_name(field.name, field.source)
 
     def _dimension_expression(self, field: Any) -> str:
         """
@@ -1267,12 +1281,8 @@ class SQLBuilder:
             NotImplementedError: For unknown Lookup subclasses
             TypeError: For non-Predicate input
         """
-        ph = _SLOT
-        q = self.dialect.wrap_metric if wrap else self.dialect.quote_identifier
-        escape = f" ESCAPE {self.dialect.render_literal(LIKE_ESCAPE)}"
-
+        slot = _SLOT
         match node:
-            # -- Composite nodes -------------------------------------------
             case And(left=left, right=right):
                 l_sql, l_params = self._compile_predicate(left, wrap=wrap)
                 r_sql, r_params = self._compile_predicate(right, wrap=wrap)
@@ -1287,137 +1297,93 @@ class SQLBuilder:
                 i_sql, i_params = self._compile_predicate(inner, wrap=wrap)
                 return f"NOT ({i_sql})", i_params
 
-            # -- Leaf lookups (order matters: specific before generic) ------
-            # Predicates store Python field_name strings AND optional source= override.
-            # Column resolution mirrors _resolve_col_name: use source verbatim when set,
-            # otherwise apply dialect.normalize_identifier.
-            # `== None` and `!= None` mean IS NULL and IS NOT NULL (D3): `= NULL` is never
-            # true. Every other lookup refuses None when it is built.
-            case Exact(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                if v is None:
-                    return f"{q(nf)} IS NULL", []
-                return f"{q(nf)} = {ph}", [v]
+            case Lookup():
+                pass
 
-            case NotEqual(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                if v is None:
-                    return f"{q(nf)} IS NOT NULL", []
-                return f"{q(nf)} != {ph}", [v]
-
-            case Gt(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} > {ph}", [v]
-
-            case Gte(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} >= {ph}", [v]
-
-            case Lt(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} < {ph}", [v]
-
-            case Lte(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} <= {ph}", [v]
-
-            case In(field_name=f, value=v):
-                if not v:
-                    return "1 = 0", []
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                placeholders = ", ".join(ph for _ in v)
-                return f"{q(nf)} IN ({placeholders})", list(v)
-
-            case Between(field_name=f, value=v):
-                lo, hi = v
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} BETWEEN {ph} AND {ph}", [lo, hi]
-
-            case IsNull(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                if v:
-                    return f"{q(nf)} IS NULL", []
-                return f"{q(nf)} IS NOT NULL", []
-
-            # The prefix, suffix and iexact lookups match their value literally: its `%`, `_`
-            # and `!` are escaped and the condition names the escape. like()/ilike() take a
-            # pattern, so they pass it through untouched.
-            case StartsWith(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} LIKE {ph}{escape}", [escape_like(v) + "%"]
-
-            case IStartsWith(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} ILIKE {ph}{escape}", [escape_like(v) + "%"]
-
-            case EndsWith(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} LIKE {ph}{escape}", ["%" + escape_like(v)]
-
-            case IEndsWith(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} ILIKE {ph}{escape}", ["%" + escape_like(v)]
-
-            case Like(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} LIKE {ph}", [v]
-
-            case ILike(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} ILIKE {ph}", [v]
-
-            case IExact(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} ILIKE {ph}{escape}", [escape_like(v)]
-
-            # -- Catch-all: unknown Lookup subclass or non-Predicate ---------
             case _:
-                # Cast through object to avoid reportUnknownMemberType
-                # on Lookup[Unknown] from the match narrowing
                 cls_name = type(cast("object", node)).__name__
-                if isinstance(node, Lookup):
-                    msg = (
-                        f"Unsupported lookup type: {cls_name}. "
-                        f"Add a case for it in _compile_predicate()."
-                    )
-                    raise NotImplementedError(msg)
                 msg = (
                     f"Expected Predicate, got {cls_name}. "
                     f"Use Lookup subclasses or And/Or/Not composites."
                 )
                 raise TypeError(msg)
+
+        # A lookup names its column by the same rule as the SELECT list.
+        name = self.dialect.column_name(node.field_name, node.source)
+        col = self.dialect.wrap_metric(name) if wrap else self.dialect.quote_identifier(name)
+        escape = f" ESCAPE {self.dialect.render_literal(LIKE_ESCAPE)}"
+
+        # Order matters: specific before generic.
+        match node:
+            # `== None` and `!= None` mean IS NULL and IS NOT NULL: `= NULL` is never
+            # true. Every other lookup refuses None when it is built.
+            case Exact(value=v):
+                if v is None:
+                    return f"{col} IS NULL", []
+                return f"{col} = {slot}", [v]
+
+            case NotEqual(value=v):
+                if v is None:
+                    return f"{col} IS NOT NULL", []
+                return f"{col} != {slot}", [v]
+
+            case Gt(value=v):
+                return f"{col} > {slot}", [v]
+
+            case Gte(value=v):
+                return f"{col} >= {slot}", [v]
+
+            case Lt(value=v):
+                return f"{col} < {slot}", [v]
+
+            case Lte(value=v):
+                return f"{col} <= {slot}", [v]
+
+            case In(value=v):
+                if not v:
+                    return "1 = 0", []
+                placeholders = ", ".join(slot for _ in v)
+                return f"{col} IN ({placeholders})", list(v)
+
+            case Between(value=v):
+                lo, hi = v
+                return f"{col} BETWEEN {slot} AND {slot}", [lo, hi]
+
+            case IsNull(value=v):
+                if v:
+                    return f"{col} IS NULL", []
+                return f"{col} IS NOT NULL", []
+
+            # The prefix, suffix and iexact lookups match their value literally: its `%`, `_`
+            # and `!` are escaped and the condition names the escape. like()/ilike() take a
+            # pattern, so they pass it through untouched.
+            case StartsWith(value=v):
+                return f"{col} LIKE {slot}{escape}", [escape_like(v) + "%"]
+
+            case IStartsWith(value=v):
+                return f"{col} ILIKE {slot}{escape}", [escape_like(v) + "%"]
+
+            case EndsWith(value=v):
+                return f"{col} LIKE {slot}{escape}", ["%" + escape_like(v)]
+
+            case IEndsWith(value=v):
+                return f"{col} ILIKE {slot}{escape}", ["%" + escape_like(v)]
+
+            case Like(value=v):
+                return f"{col} LIKE {slot}", [v]
+
+            case ILike(value=v):
+                return f"{col} ILIKE {slot}", [v]
+
+            case IExact(value=v):
+                return f"{col} ILIKE {slot}{escape}", [escape_like(v)]
+
+            case _:
+                msg = (
+                    f"Unsupported lookup type: {type(node).__name__}. "
+                    f"Add a case for it in _compile_predicate()."
+                )
+                raise NotImplementedError(msg)
 
     def build_select_with_params(self, query: Query) -> tuple[str, list[Any]]:
         """

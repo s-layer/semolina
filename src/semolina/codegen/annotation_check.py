@@ -261,7 +261,7 @@ def _result_field_names(dialect: SQLDialect, field: IntrospectedField) -> list[s
     Returns:
         Candidate result-column names.
     """
-    resolved = field.source_name or dialect.normalize_identifier(field.name)
+    resolved = dialect.column_name(field.name, field.source_name)
     candidates = [field.name, resolved]
     if field.field_type == "metric":
         candidates.append(dialect.wrap_metric(resolved))
@@ -326,12 +326,12 @@ def _non_annotation_drift(
       renamed makes every query select something that does not exist, while both sides still
       read ``str``.
 
-    The column comparison is on the *resolved* name — ``source or normalize_identifier(name)``,
-    which is exactly ``SQLBuilder._resolve_col_name``'s rule — rather than on the raw
-    override. ``docs/src/how-to/codegen.rst`` documents ``source=`` as something you may add
-    by hand, and the warehouse reports ``source_name=None`` for a name that already
-    round-trips; comparing the raw values would report drift for a model that builds
-    byte-identical SQL.
+    The column comparison is on the *resolved* name, by
+    :meth:`~semolina.engines.sql.SQLDialect.column_name`, the rule the query builder uses,
+    rather than on the raw override. ``docs/src/how-to/codegen.rst`` documents ``source=``
+    as something you may add by hand, and the warehouse reports ``source_name=None`` for a
+    name that already round-trips; comparing the raw values would report drift for a model
+    that builds byte-identical SQL.
 
     Args:
         dialect: The engine's dialect, for the identifier folding rule.
@@ -347,10 +347,8 @@ def _non_annotation_drift(
     if expected_class is not None and committed_field.field_class != expected_class:
         reasons.append(f"role: committed {committed_field.field_class}, warehouse {expected_class}")
 
-    committed_column = committed_field.source_name or dialect.normalize_identifier(
-        committed_field.name
-    )
-    warehouse_column = field.source_name or dialect.normalize_identifier(field.name)
+    committed_column = dialect.column_name(committed_field.name, committed_field.source_name)
+    warehouse_column = dialect.column_name(field.name, field.source_name)
     if committed_column != warehouse_column:
         reasons.append(f"column: committed {committed_column!r}, warehouse {warehouse_column!r}")
 
@@ -580,14 +578,13 @@ def _match_renamed_fields(
     """
     names = {field.name for field in view.fields}
     by_column = {
-        (field.source_name or dialect.normalize_identifier(field.name)): field.name
-        for field in view.fields
+        dialect.column_name(field.name, field.source_name): field.name for field in view.fields
     }
     matched: dict[str, CommittedField] = {}
     renamed: dict[str, str] = {}
     for name, field in committed_fields.items():
         if name not in names:
-            column = field.source_name or dialect.normalize_identifier(field.name)
+            column = dialect.column_name(field.name, field.source_name)
             target = by_column.get(column)
             if target is not None and target not in committed_fields and target not in matched:
                 matched[target] = field

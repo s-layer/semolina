@@ -473,9 +473,7 @@ def _build_dto_context(probed: ProbedQuery) -> _DtoContext:
     fields: list[_DtoFieldContext] = []
     for field in query_fields(probed.query):
         alias = _alias_for(probed.dialect, field, probed.schema)
-        _check_dto_field_name(
-            field.name, field.source_name or probed.dialect.normalize_identifier(field.name)
-        )
+        _check_dto_field_name(field.name, probed.dialect.column_name(field.name, field.source_name))
         dtype = probed.schema.field(alias).type
 
         # D-06: the annotation comes from the Arrow map and from nowhere else. A `None`
