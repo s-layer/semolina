@@ -136,10 +136,12 @@ def _setup_sales_data(dbapi_conn: Any, _connection_record: Any) -> None:
         TABLES (
             s AS sales_data PRIMARY KEY (id)
         )
+        FACTS (
+            s.unit_price AS unit_price
+        )
         DIMENSIONS (
             s.country AS country,
-            s.region AS region,
-            s.unit_price AS unit_price
+            s.region AS region
         )
         METRICS (
             s.revenue AS SUM(s.revenue),
