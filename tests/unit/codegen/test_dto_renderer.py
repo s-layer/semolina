@@ -47,7 +47,7 @@ from semolina.codegen.dto_renderer import ProbedQuery, render_dtos
 from semolina.codegen.probe import ROUTE_EXECUTE_SCHEMA, ROUTE_ZERO_ROW
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Sequence
 
     from semolina.engines.base import Engine
     from semolina.engines.sql import SQLDialect
@@ -168,23 +168,6 @@ gave it bind parameters), because an inlining builder returns ``[]`` for *any* q
 cannot tell a working strip from a broken one. It binds now, so it carries the vacuity guard
 like the other two.
 """
-
-
-@pytest.fixture
-def probe_engine() -> Generator[Engine]:
-    """
-    Yield the type-fidelity probe's in-memory DuckDB engine, closing its pool on teardown.
-
-    Mirrors ``tests/unit/test_type_fidelity_duckdb.py``'s fixture of the same name. That
-    module owns the record/replay contract this fixture inherits: the probe runs live and
-    in-process, so no test using it may ever carry ``pytest.mark.adbc_cassette``.
-    """
-    from adbc_poolhouse import close_pool
-    from type_fidelity_probe import make_probe_engine
-
-    engine = make_probe_engine()
-    yield engine
-    close_pool(engine._pool)
 
 
 def _dialect(name: str) -> SQLDialect:

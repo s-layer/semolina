@@ -497,9 +497,9 @@ class TestFieldNamedMethods:
         class TestModel:
             revenue = Metric()
 
-        assert isinstance(TestModel.revenue.between(0, 100), Between)
-        assert isinstance(TestModel.revenue.in_([10, 20, 30]), In)
-        assert isinstance(TestModel.revenue.isnull(), IsNull)
+        assert TestModel.revenue.between(0, 100) == Between("revenue", (0, 100))
+        assert TestModel.revenue.in_([10, 20, 30]) == In("revenue", [10, 20, 30])
+        assert TestModel.revenue.isnull() == IsNull("revenue", True)
 
     def test_named_methods_on_fact(self):
         """Named methods should work on Fact fields."""
@@ -507,9 +507,9 @@ class TestFieldNamedMethods:
         class TestModel:
             price = Fact()
 
-        assert isinstance(TestModel.price.between(0, 100), Between)
-        assert isinstance(TestModel.price.in_([10, 20, 30]), In)
-        assert isinstance(TestModel.price.isnull(), IsNull)
+        assert TestModel.price.between(0, 100) == Between("price", (0, 100))
+        assert TestModel.price.in_([10, 20, 30]) == In("price", [10, 20, 30])
+        assert TestModel.price.isnull() == IsNull("price", True)
 
 
 class TestFieldLookupEscapeHatch:
@@ -570,9 +570,7 @@ class TestFieldOperatorComposition:
             revenue = Metric()
 
         result = (TestModel.country == "US") & (TestModel.revenue > 1000)
-        assert isinstance(result, And)
-        assert isinstance(result.left, Exact)
-        assert isinstance(result.right, Gt)
+        assert result == And(Exact("country", "US"), Gt("revenue", 1000))
 
     def test_or_composition(self):
         """(field == val) | (field == val) should return Or(Exact, Exact)."""
@@ -581,9 +579,7 @@ class TestFieldOperatorComposition:
             country = Dimension()
 
         result = (TestModel.country == "US") | (TestModel.country == "CA")
-        assert isinstance(result, Or)
-        assert isinstance(result.left, Exact)
-        assert isinstance(result.right, Exact)
+        assert result == Or(Exact("country", "US"), Exact("country", "CA"))
 
     def test_not_composition(self):
         """~(field == val) should return Not(Exact(...))."""
@@ -592,8 +588,7 @@ class TestFieldOperatorComposition:
             country = Dimension()
 
         result = ~(TestModel.country == "US")
-        assert isinstance(result, Not)
-        assert isinstance(result.inner, Exact)
+        assert result == Not(Exact("country", "US"))
 
     def test_complex_composition(self):
         """Complex nested composition should produce correct tree."""
@@ -605,9 +600,9 @@ class TestFieldOperatorComposition:
         result = ((TestModel.country == "US") | (TestModel.country == "CA")) & (
             TestModel.revenue > 1000
         )
-        assert isinstance(result, And)
-        assert isinstance(result.left, Or)
-        assert isinstance(result.right, Gt)
+        assert result == And(
+            Or(Exact("country", "US"), Exact("country", "CA")), Gt("revenue", 1000)
+        )
 
     def test_named_method_composition(self):
         """Named methods should compose with operators."""
@@ -617,9 +612,7 @@ class TestFieldOperatorComposition:
             revenue = Metric()
 
         result = TestModel.country.in_(["US", "CA"]) & (TestModel.revenue > 1000)
-        assert isinstance(result, And)
-        assert isinstance(result.left, In)
-        assert isinstance(result.right, Gt)
+        assert result == And(In("country", ["US", "CA"]), Gt("revenue", 1000))
 
 
 class TestFieldRuntimeError:

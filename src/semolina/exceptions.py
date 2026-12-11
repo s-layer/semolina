@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "SemolinaConnectionError",
+    "SemolinaDtoFieldNameError",
     "SemolinaDuplicateColumnsError",
     "SemolinaEngineNotRegisteredError",
     "SemolinaError",
@@ -158,6 +159,18 @@ class SemolinaDuplicateColumnsError(SemolinaError, ValueError):
     Semolina's own queries never produce one, since the builder refuses a field selected
     twice; a custom engine's result can. A :class:`ValueError` as well, because that is what
     0.6 raised.
+    """
+
+
+class SemolinaDtoFieldNameError(SemolinaError, ValueError):
+    """
+    A model field's name cannot be a generated DTO field's name.
+
+    Raised by DTO codegen for a field whose name starts with an underscore, which pydantic
+    reserves for private attributes. The probe has succeeded by then: the name is the
+    model's, and the model is the caller's to change, so ``semolina codegen-dto`` reports it
+    as an invalid option (exit 2) rather than a probe failure. A :class:`ValueError` as well,
+    because that is what earlier releases raised.
     """
 
 

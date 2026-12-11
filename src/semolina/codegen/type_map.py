@@ -19,13 +19,13 @@ __all__ = [
 # Snowflake SQL type names → Python annotation strings.
 # Keys are uppercase as returned by the Snowflake metadata API.
 _SNOWFLAKE_TYPE_MAP: dict[str, str] = {
-    # Decision 1 (47-DECISIONS.md): the whole FIXED family annotates decimal.Decimal,
+    # The whole FIXED family annotates decimal.Decimal,
     # scale 0 included. The Snowflake driver returns Decimal128 for every FIXED column
     # while use_high_precision is enabled — its default, which adbc-poolhouse never
     # changes — so a NUMBER(38,0) arrives as a decimal.Decimal, not an int. The scale
     # key is therefore never read.
     "FIXED": "decimal.Decimal",
-    # TYPE-06: a semi-structured column annotates the semolina.JsonValue union rather than
+    # A semi-structured column annotates the semolina.JsonValue union rather than
     # an opaque Any. The renderer adds JsonValue to the generated module's
     # `from semolina import ...` line when any field resolves to it.
     "VARIANT": "JsonValue",
@@ -51,13 +51,12 @@ _DATABRICKS_TYPE_MAP: dict[str, str] = {
     "long": "int",
     "double": "float",
     "float": "float",
-    # Decision 1 (47-DECISIONS.md): a warehouse decimal annotates decimal.Decimal on all
-    # three backends. Databricks was carved out while the Foundry ADBC driver returned every
-    # decimal as an Arrow string (measured 2026-08-16 on v0.1.2 and v0.1.3). The carve-out
-    # ended with driver v0.2.0: adbc-drivers/databricks#686 sets useArrowNativeDecimal=true
-    # by default, so a decimal arrives as decimal128 and pyarrow converts it to
-    # decimal.Decimal. Drivers <= 0.1.3 still return strings, which makes 0.2.0 the minimum
-    # supported version. A caller who sets useArrowNativeDecimal=false gets strings again,
+    # A warehouse decimal annotates decimal.Decimal on all three backends. Databricks was carved out
+    # while the Foundry ADBC driver returned every decimal as an Arrow string (measured 2026-08-16
+    # on v0.1.2 and v0.1.3). The carve-out ended with driver v0.2.0: adbc-drivers/databricks#686
+    # sets useArrowNativeDecimal=true by default, so a decimal arrives as decimal128 and pyarrow
+    # converts it to decimal.Decimal. Drivers <= 0.1.3 still return strings, which makes 0.2.0 the
+    # minimum supported version. A caller who sets useArrowNativeDecimal=false gets strings again,
     # and this annotation will then be wrong for that connection.
     "decimal": "decimal.Decimal",
     "boolean": "bool",
@@ -65,28 +64,26 @@ _DATABRICKS_TYPE_MAP: dict[str, str] = {
     "timestamp": "datetime.datetime",
     "timestamp_ntz": "datetime.datetime",
     "binary": "bytes",
-    # TYPE-06: see the VARIANT entry in _SNOWFLAKE_TYPE_MAP above. Kept as JsonValue rather
+    # See the VARIANT entry in _SNOWFLAKE_TYPE_MAP above. Kept as JsonValue rather
     # than narrowed to str, because the measured value is a *member* of the union rather than
     # a contradiction of it: a VARIANT arrived as the string '{"k":1,...}', and JsonValue
-    # admits str. It is wider than what this driver delivers, which is what TYPE-06 asked
-    # for, since the union holds whether a VARIANT arrives as raw JSON text or parsed.
+    # admits str. It is wider than what this driver delivers, deliberately, since the union
+    # holds whether a VARIANT arrives as raw JSON text or parsed.
     "variant": "JsonValue",
     # Both of Databricks' interval families arrive as strings, measured 2026-08-16 on a live
     # workspace: INTERVAL DAY TO SECOND as '3 04:05:06.789000000', INTERVAL YEAR TO MONTH as
-    # '2-6'. Phase 48 left both unmapped for want of exactly this measurement, having reverted
-    # a datetime.timedelta guess rather than ship it beside measured neighbours.
+    # '2-6'.
     #
-    # The year-month family maps too, which Phase 48 expected never to happen: its argument was
-    # that a month has no fixed length so no stdlib duration type could describe one. That
-    # argument was correct and turned out not to be what the question depended on — no duration
-    # ever arrives to be described.
+    # The year-month family maps too. A month has no fixed length, so no stdlib duration type
+    # could describe one, but that is not what the question depends on: no duration ever
+    # arrives to be described.
     #
     # Interval-as-string is the wire format, not this driver's choice: TSparkArrowTypes carries
     # timestampAsArrow, decimalAsArrow, complexTypesAsArrow and nullTypeAsArrow and has no
     # interval member at all, and databricks-sql-connector returns the same string.
     #
     # `start_unit` and `end_unit` are never read — the lookup is on `name` alone, so no
-    # catalogue-supplied unit string can reach a generated annotation (T-48-10).
+    # catalogue-supplied unit string can reach a generated annotation.
     "interval": "str",
 }
 
@@ -198,9 +195,8 @@ _DUCKDB_TYPE_MAP: dict[str, str] = {
     "BIGINT": "int",
     "SMALLINT": "int",
     "TINYINT": "int",
-    # D-05: a HUGEINT arrives over Arrow as decimal128(38, 0), so the value is a
-    # decimal.Decimal. It was annotated "int" until Phase 48; that is the Decimal policy
-    # applied inconsistently, not a separate decision.
+    # A HUGEINT arrives over Arrow as decimal128(38, 0), so the value is a decimal.Decimal,
+    # by the same Decimal policy as every other decimal.
     "HUGEINT": "decimal.Decimal",
     "UBIGINT": "int",
     "UINTEGER": "int",
@@ -214,34 +210,33 @@ _DUCKDB_TYPE_MAP: dict[str, str] = {
     "TIMESTAMP WITH TIME ZONE": "datetime.datetime",
     "TIMESTAMP_S": "datetime.datetime",
     "TIMESTAMP_MS": "datetime.datetime",
-    # D-04: this row is environment-dependent, and saying so is the point. A TIMESTAMP_NS
+    # This row is environment-dependent, and saying so is the point. A TIMESTAMP_NS
     # value arrives as a pandas.Timestamp when pandas is importable, as a
     # microsecond-truncated datetime.datetime when it is not, and pyarrow raises
     # ValueError when pandas is absent AND the value carries sub-microsecond precision
     # (pyarrow 24.0.0, scalar.pxi:706-725). pandas.Timestamp is a datetime.datetime
     # subclass, so datetime.datetime is a sound over-approximation rather than a clean
-    # answer. Broken window 3 tracks it; 48-06 documents it for users.
+    # answer.
     "TIMESTAMP_NS": "datetime.datetime",
     "TIME": "datetime.time",
     "TIME WITH TIME ZONE": "datetime.time",
     "BLOB": "bytes",
-    # D-06: known wrong and deliberately left alone. The value is a
-    # pyarrow.MonthDayNano, which no stdlib type describes, so replacing this annotation
-    # is a design question Phase 48's specification does not cover. Recorded in
-    # .planning/WINDOWS.md rather than silently widened.
+    # Known wrong and deliberately left alone. The value is a pyarrow.MonthDayNano, which no
+    # stdlib type describes, so replacing this annotation is an open design question rather
+    # than something to widen silently.
     "INTERVAL": "datetime.timedelta",
-    # D-03: these three annotate the measured VALUE, not the semantic type. A DuckDB UUID
+    # These three annotate the measured VALUE, not the semantic type. A DuckDB UUID
     # arrives as a str, a JSON column as its raw unparsed text, and an ENUM as a str from
     # a dictionary-encoded column. Annotating uuid.UUID or a parsed JSON type would
-    # recreate the annotation-vs-value defect Decision 1 exists to end. The warehouse's
+    # recreate the annotation-vs-value defect the Decimal policy exists to end. The warehouse's
     # own spelling survives into generated source as a comment (python_renderer.py's
     # _RAW_TYPE_COMMENT_BASE_TYPES), so no information is lost.
     "UUID": "str",
     "JSON": "str",
     "ENUM": "str",
-    # Decision 1 (47-DECISIONS.md): warehouse decimals annotate as decimal.Decimal on
-    # all three backends. The key is the bare base name because the lookup below strips
-    # parenthesized parameters, so DECIMAL(10,2) and DECIMAL(38,2) both arrive here as
+    # Warehouse decimals annotate as decimal.Decimal on all three backends. The key is the bare base
+    # name because the lookup below strips parenthesized parameters, so DECIMAL(10,2) and
+    # DECIMAL(38,2) both arrive here as
     # "DECIMAL". This is an annotation change only: pyarrow already converts decimal128
     # to decimal.Decimal, and no value on the read path is coerced.
     "DECIMAL": "decimal.Decimal",

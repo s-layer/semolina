@@ -5,22 +5,22 @@ This is the engine behind ``semolina codegen --check``. It answers one question 
 does the annotation sitting in the user's committed model still describe the type that
 column arrives as? The authority is the **result schema** — what the driver says the query
 will return — resolved by :func:`semolina.codegen.probe.probe_schema`, with the warehouse's
-own metadata as a *labelled* fallback (Decision 3, 47-DECISIONS.md).
+own metadata as a *labelled* fallback.
 
-**Not a byte-diff.** TYPE-07's wording is "still match the warehouse's current *result
-schema*". Regenerating the model and diffing the text would compare against the **metadata**
-route, which is the route Phase 47 measured as disagreeing with the result schema — so a
+**Not a byte-diff.** The question is whether the model still matches the warehouse's current
+*result schema*. Regenerating the model and diffing the text would compare against the
+**metadata** route, which measurably disagrees with the result schema for some types — so a
 byte-diff would answer a different question, and would also flag pure formatting noise.
 Per-field comparison against a probed schema is the design; do not "simplify" it back.
 
 **The route is always reported.** A green ``--check`` that silently fell back to warehouse
 metadata would be indistinguishable from a probed one, which is false assurance rather than
-assurance (threat T-48-24). Every row carries ``execute-schema``, ``zero-row`` or
+assurance. Every row carries ``execute-schema``, ``zero-row`` or
 :data:`ROUTE_METADATA`.
 
 **No row value ever reaches a report.** Rows carry field names, annotation strings, routes
 and a status — nothing else. The probe fetches no rows by construction, so no value is even
-in scope (threat T-48-22).
+in scope.
 
 **Metadata drifts too.** A field's ``description=``, ``label=``, ``synonyms=`` and
 ``semantic_format=`` are compared against what the engine introspects
@@ -30,11 +30,10 @@ warehouse is what the model was generated from, so the committed copy is the sta
 
 The generation path is deliberately untouched by all of this: ``semolina codegen`` still
 builds models from warehouse metadata. Making generation probe-primary needs a canonical
-query builder, an offline fallback chain and route recording in emitted source; that is
-Phase 50's DTO-07/DTO-09 and D-01 defers it explicitly. The accepted consequence is that
-generating a model and immediately checking it can legitimately report drift wherever the
-two routes still disagree — Phase 47's central finding, surfaced rather than suppressed
-(D-02).
+query builder, an offline fallback chain and route recording in emitted source, which it
+does not have. The accepted consequence is that generating a model and immediately checking
+it can legitimately report drift wherever the two routes still disagree, surfaced rather
+than suppressed.
 """
 
 from __future__ import annotations
@@ -88,7 +87,7 @@ Route used when no probe examined this field, because the warehouse does not hav
 The row exists because the *committed model* declares the field; ``probed`` is
 :data:`ABSENT` and nothing resolved it. Borrowing the probe's route here would make the
 report claim a query looked at a column it never selected — the same false assurance
-:data:`ROUTE_METADATA` exists to prevent, from the other direction (threat T-48-24).
+:data:`ROUTE_METADATA` exists to prevent, from the other direction.
 """
 
 STATUS_MATCH = "match"
@@ -111,8 +110,8 @@ _UNMAPPED_ANNOTATION = "Any"
 """
 The annotation for a type neither map resolves.
 
-Matches the renderer's own rule: ``IntrospectedField.data_type`` of ``None`` or ``TODO: X``
-renders as ``Any``, and :func:`~semolina.codegen.arrow_map.arrow_type_to_python` returning
+Matches the renderer's own rule: ``IntrospectedField.data_type`` of ``None`` renders as
+``Any``, and :func:`~semolina.codegen.arrow_map.arrow_type_to_python` returning
 ``None`` means the same thing from the Arrow side.
 """
 
@@ -242,7 +241,7 @@ def _result_field_names(dialect: SQLDialect, field: IntrospectedField) -> list[s
     """
     Name the result column an introspected field could arrive under, most likely first.
 
-    Since phase 53 every builder aliases each selected column to its Python field name, so
+    Every builder aliases each selected column to its Python field name, so
     the field name leads the list and is what every backend returns. The rest are
     fallbacks for a schema that names a column some other way: the resolved warehouse name,
     then its SELECT-clause spelling (``wrap_metric`` for a metric, the quoted identifier
@@ -250,9 +249,8 @@ def _result_field_names(dialect: SQLDialect, field: IntrospectedField) -> list[s
     this stays correct by construction rather than by a table of per-backend spellings.
 
     The result-column spelling of an *unaliased* metric -- Databricks' ``measure(revenue)``,
-    Snowflake's upper-cased ``AGG("GROSS REVENUE")`` -- is no longer offered. It came from
-    ``Dialect.metric_result_column_name``, which existed only to read pre-53 recordings and
-    was deleted with them in 53-05 (D2-5).
+    Snowflake's upper-cased ``AGG("GROSS REVENUE")`` -- is not offered: no builder emits an
+    unaliased metric.
 
     Args:
         dialect: The engine's dialect.
@@ -261,7 +259,7 @@ def _result_field_names(dialect: SQLDialect, field: IntrospectedField) -> list[s
     Returns:
         Candidate result-column names.
     """
-    resolved = field.source_name or dialect.normalize_identifier(field.name)
+    resolved = dialect.column_name(field.name, field.source_name)
     candidates = [field.name, resolved]
     if field.field_type == "metric":
         candidates.append(dialect.wrap_metric(resolved))
@@ -326,12 +324,12 @@ def _non_annotation_drift(
       renamed makes every query select something that does not exist, while both sides still
       read ``str``.
 
-    The column comparison is on the *resolved* name — ``source or normalize_identifier(name)``,
-    which is exactly ``SQLBuilder._resolve_col_name``'s rule — rather than on the raw
-    override. ``docs/src/how-to/codegen.rst`` documents ``source=`` as something you may add
-    by hand, and the warehouse reports ``source_name=None`` for a name that already
-    round-trips; comparing the raw values would report drift for a model that builds
-    byte-identical SQL.
+    The column comparison is on the *resolved* name, by
+    :meth:`~semolina.engines.sql.SQLDialect.column_name`, the rule the query builder uses,
+    rather than on the raw override. ``docs/src/how-to/codegen.rst`` documents ``source=``
+    as something you may add by hand, and the warehouse reports ``source_name=None`` for a
+    name that already round-trips; comparing the raw values would report drift for a model
+    that builds byte-identical SQL.
 
     Args:
         dialect: The engine's dialect, for the identifier folding rule.
@@ -347,14 +345,20 @@ def _non_annotation_drift(
     if expected_class is not None and committed_field.field_class != expected_class:
         reasons.append(f"role: committed {committed_field.field_class}, warehouse {expected_class}")
 
-    committed_column = committed_field.source_name or dialect.normalize_identifier(
-        committed_field.name
-    )
-    warehouse_column = field.source_name or dialect.normalize_identifier(field.name)
+    committed_column = dialect.column_name(committed_field.name, committed_field.source_name)
+    warehouse_column = dialect.column_name(field.name, field.source_name)
     if committed_column != warehouse_column:
         reasons.append(f"column: committed {committed_column!r}, warehouse {warehouse_column!r}")
 
     return "; ".join(reasons)
+
+
+_ARGUMENT_TYPES = {
+    "label": "a string",
+    "description": "a string",
+    "synonyms": "a collection of strings",
+}
+"""What each metadata argument must be, for a drift line about one of the wrong type."""
 
 
 def _metadata_drift(
@@ -368,7 +372,9 @@ def _metadata_drift(
     drift but something the warehouse cannot hold. A metadata argument the declaration
     leaves out reads as empty, which is what the warehouse reports for a member without one;
     one the reader could not evaluate (``CommittedField.unreadable``, already warned about)
-    is not compared. Synonyms compare as a set, since their order carries no meaning.
+    is not compared, and one of the wrong type (``CommittedField.wrong_typed``, a ``label=3``
+    say) is drift, since no warehouse holds such a value. Synonyms compare as a set, since
+    their order carries no meaning.
 
     Args:
         compared: The metadata attribute names the engine introspects.
@@ -379,26 +385,27 @@ def _metadata_drift(
         A human-readable description, or the empty string when nothing differs.
     """
     reasons: list[str] = []
-    metadata = committed_field.metadata
     compared = compared - committed_field.unreadable
+    for argument, written in committed_field.wrong_typed:
+        if argument in compared:
+            warehouse_value: object = getattr(field, argument)
+            reasons.append(
+                f"{argument}: committed {written} is not {_ARGUMENT_TYPES[argument]}, "
+                f"warehouse {warehouse_value!r}"
+            )
+    compared = compared - {argument for argument, _ in committed_field.wrong_typed}
     if "description" in compared:
-        committed = metadata.get("description") or ""
+        committed = committed_field.description or ""
         if committed != field.description:
             reasons.append(f"description: committed {committed!r}, warehouse {field.description!r}")
-    if "label" in compared:
-        committed_label = metadata.get("label")
-        if committed_label != field.label:
-            reasons.append(f"label: committed {committed_label!r}, warehouse {field.label!r}")
-    if "synonyms" in compared:
-        committed_synonyms = metadata.get("synonyms", ())
-        if not isinstance(committed_synonyms, tuple) or set(
-            cast("tuple[object, ...]", committed_synonyms)
-        ) != set(field.synonyms):
-            reasons.append(
-                f"synonyms: committed {committed_synonyms!r}, warehouse {field.synonyms!r}"
-            )
+    if "label" in compared and committed_field.label != field.label:
+        reasons.append(f"label: committed {committed_field.label!r}, warehouse {field.label!r}")
+    if "synonyms" in compared and set(committed_field.synonyms) != set(field.synonyms):
+        reasons.append(
+            f"synonyms: committed {committed_field.synonyms!r}, warehouse {field.synonyms!r}"
+        )
     if "semantic_format" in compared:
-        format_drift = _format_drift(metadata.get("semantic_format"), field.semantic_format)
+        format_drift = _format_drift(committed_field.semantic_format, field.semantic_format)
         if format_drift:
             reasons.append(format_drift)
     return "; ".join(reasons)
@@ -481,7 +488,7 @@ def _metadata_annotation(field: IntrospectedField) -> str:
     Returns:
         The mapped annotation, or ``'Any'`` for an unmapped type, matching the renderer.
     """
-    if field.data_type is None or field.data_type.startswith("TODO:"):
+    if field.data_type is None:
         return _UNMAPPED_ANNOTATION
     return field.data_type
 
@@ -527,7 +534,7 @@ def _probe_view(
             finally:
                 cursor.close()
     except Exception as e:  # noqa: BLE001 - any probe failure is a fallback, not a crash
-        # Decision 3 makes metadata a *labelled* fallback rather than a failure mode. The
+        # Metadata is a *labelled* fallback rather than a failure mode. The
         # catch is broad on purpose: the caller's alternative is a traceback for a mode whose
         # whole job is to report, and the route on every row records that this happened.
         return None, f"{type(e).__name__}: {e}"
@@ -543,13 +550,13 @@ def _annotations_agree(committed: str, probed: str) -> bool:
     """
     Compare a committed annotation with the probed one.
 
-    Both arrive in codegen's spelling with their names resolved (D9's type comparison, see
+    Both arrive in codegen's spelling with their names resolved (see
     :mod:`semolina.codegen.type_compare`), so ``Optional[Decimal]`` and
     ``decimal.Decimal | None`` are already the same string here. What is left is string
     equality, with one exception: ``Any`` and ``Any | None`` are the same type. The
     documented ``Metric()`` shorthand is read back as ``Any``, while a probed metric the
-    maps cannot type becomes ``Any | None`` by Decision 2, so an untyped metric on an
-    untyped column reported drift on every run (GEN-09, A32). ``Any`` is not made a
+    maps cannot type becomes ``Any | None`` by metric nullability, so an untyped metric on an
+    untyped column reported drift on every run. ``Any`` is not made a
     wildcard: against a concrete probed type it still drifts, because codegen would now
     write that type.
 
@@ -573,8 +580,8 @@ def _match_renamed_fields(
     does not have, but whose resolved column (``source=`` or its folded name) is the column
     of a warehouse field the model does not declare by name, is the same field under another
     name: ``sales_region = Dimension[str](source="region")`` builds exactly the SQL the
-    generated ``region = Dimension[str]()`` builds (case M5). Hand-edited generated files
-    are a supported input (D9).
+    generated ``region = Dimension[str]()`` builds. Hand-edited generated files
+    are a supported input.
 
     Args:
         dialect: The engine's dialect, for the identifier folding rule.
@@ -587,14 +594,13 @@ def _match_renamed_fields(
     """
     names = {field.name for field in view.fields}
     by_column = {
-        (field.source_name or dialect.normalize_identifier(field.name)): field.name
-        for field in view.fields
+        dialect.column_name(field.name, field.source_name): field.name for field in view.fields
     }
     matched: dict[str, CommittedField] = {}
     renamed: dict[str, str] = {}
     for name, field in committed_fields.items():
         if name not in names:
-            column = field.source_name or dialect.normalize_identifier(field.name)
+            column = dialect.column_name(field.name, field.source_name)
             target = by_column.get(column)
             if target is not None and target not in committed_fields and target not in matched:
                 matched[target] = field

@@ -86,7 +86,7 @@ EXIT_ANNOTATION_DRIFT = 5
 # 6 rather than 5: 5 means "your committed file is stale", which is the caller's to fix by
 # regenerating. This one means no description came back at all, and nothing was written. A
 # CI job that cannot tell those apart has to treat both the same -- the same reasoning that
-# gave drift its own code in the first place. Shared by both commands since GEN-04.
+# gave drift its own code in the first place. Shared by both commands.
 EXIT_PROBE_FAILED = 6
 
 
@@ -141,7 +141,7 @@ def exit_code_for(error: BaseException, *, stage: str) -> int | None:
     asking the warehouse to describe a view or a query -- and the same exception at the same
     stage means the same thing on both. Before this table each command carried its own
     ``except`` arms, and they drifted: a missing driver extra or an untranslated driver
-    error was a code on one and a traceback on the other (GEN-04, A26).
+    error was a code on one and a traceback on the other.
 
     A driver error is the one row that depends on the stage. While the engine is being
     built, adbc-poolhouse is opening a connection, so the driver failing then is a failure
@@ -400,7 +400,7 @@ def _redacted_validation_summary(error: ValidationError) -> str:
     Name the config fields a ``ValidationError`` is about, and nothing they hold.
 
     pydantic's own message carries ``input_value=`` -- for a missing field, the whole dict
-    the settings were built from, password included (GEN-03, A25). This prints each error's
+    the settings were built from, password included. This prints each error's
     field path and error type only. Not even ``msg``: a validator's message is free text and
     may quote the value it refused.
 
@@ -422,7 +422,7 @@ def _resolve_check_model(*, check: bool, model: Path | None, output: Path | None
     Validate the ``--check`` options and return the committed file to check.
 
     ``--check`` reads the file ``--output`` names -- the file a generation run with the same
-    options writes -- so CI checks exactly what regeneration would replace (GEN-06). That is
+    options writes -- so CI checks exactly what regeneration would replace. That is
     how ``codegen-dto`` has always paired them. ``--model`` predates ``--output`` and is
     kept as the older spelling for existing scripts; passing both is refused rather than one
     silently winning.
@@ -476,7 +476,7 @@ def _check_class_names(views: list[IntrospectedView]) -> None:
       with :func:`~semolina.codegen.introspector.class_name_for`, which always returns one;
       a ``--backend dotted.path.ClassName`` engine builds its own ``IntrospectedView``, and
       the class name is written into the module as a bare token, so it is checked here the
-      way ``codegen-dto`` checks its own (threat T-50-01).
+      way ``codegen-dto`` checks its own.
     - A name the generated module imports (``Metric``, ``Any``) is refused, because the
       class would rebind the import for every class after it. ``class_name_for`` already
       steers clear of those (``analytics.metric`` becomes ``ViewMetric``), so this too is
@@ -560,10 +560,10 @@ def emit_source(source: str, output: Path | None, *, count: int) -> None:
 
     Called once, after every class has rendered and passed the parse check, never per class.
     To stdout the source is echoed with ``nl=False``: it already ends in a newline, and a
-    second one made ``> models.py`` fail ``ruff format --check`` while ``--output`` passed
-    (GEN-05, A27). The two routes now produce the same bytes.
+    second one would make ``> models.py`` fail ``ruff format --check`` while ``--output``
+    passed. The two routes produce the same bytes.
 
-    To a file it is written atomically (GEN-06, A29): the module goes to a temporary file
+    To a file it is written atomically: the module goes to a temporary file
     beside the target, which is then renamed over it with :func:`os.replace`. A run that
     fails -- even in the write itself -- leaves a committed module as it was, rather than
     truncated or half-replaced. The temporary file is created with ``open(..., "x")`` so it
@@ -714,10 +714,10 @@ def _render_check_report(report: ViewCheckReport, class_name: str | None = None)
 
     Everything here goes to **stderr**: the module's convention is source to stdout and
     diagnostics to stderr, and a ``--check`` run emits no source at all. The table carries
-    field names, annotation strings and routes — never a row value (threat T-48-22).
+    field names, annotation strings and routes — never a row value.
 
     The Route column is always present, drift or no drift. A green ``--check`` that fell back
-    to warehouse metadata must not look identical to a probed one (threat T-48-24).
+    to warehouse metadata must not look identical to a probed one.
 
     Every cell is wrapped in :class:`~rich.text.Text`, which bypasses rich's markup parser.
     A bare ``str`` cell would be parsed for style tags, and both sides of this table are
@@ -821,16 +821,16 @@ def _run_check(engine: Engine, views: list[str], model: Path) -> None:
         _stderr.print(_labelled("Error:", "bold red", f" {e}"))
         raise typer.Exit(code=1) from e
 
-    # Everything the reader could not read is said, never dropped (GEN-12). A warning does
+    # Everything the reader could not read is said, never dropped. A warning does
     # not change the exit code by itself: the field it concerns reads as absent, and that
     # absence is what the report then shows as drift.
     for warning in read.warnings:
         _stderr.print(_labelled("Warning:", "yellow", f" {model}: {warning}"))
 
-    # Views are matched the way the engine compares identifiers (D9): on DuckDB `main.sales`,
+    # Views are matched the way the engine compares identifiers: on DuckDB `main.sales`,
     # `SALES` and `sales` name one view, while on Snowflake `"Sales"` and `SALES` are two.
     # Every class declaring a view is checked, not only the last one, so a second class
-    # cannot hide a drifted first (M9).
+    # cannot hide a drifted first.
     by_view: dict[str, list[CommittedModel]] = {}
     for committed_model in read.models:
         by_view.setdefault(
@@ -881,7 +881,7 @@ def _run_check(engine: Engine, views: list[str], model: Path) -> None:
 
     # A probe that failed is a comparison the check did not perform: the catalogue is the
     # source that wrote the model, so it agrees with it by construction and a 0 here was
-    # indistinguishable from a probed pass (GEN-09, A33). It outranks drift, because drift
+    # indistinguishable from a probed pass. It outranks drift, because drift
     # found against metadata is no more trustworthy than a match found there.
     if probe_failed:
         # 6 is one code for the whole run, so drift a working probe did find on another view

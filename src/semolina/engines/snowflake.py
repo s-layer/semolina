@@ -281,7 +281,6 @@ def _introspect_snowflake(cursor: Any, view_name: str) -> IntrospectedView:
         field_type = cast("Literal['metric', 'dimension', 'fact']", kind.lower())
         type_json: dict[str, object] = json.loads(d["data_type"])
         py_type = snowflake_json_type_to_python(type_json)
-        data_type = f"TODO: {d['data_type']}" if py_type is None else py_type
         description = str(d.get("comment") or "")
 
         # Lowercase the column name to produce a Pythonic field name.
@@ -301,7 +300,7 @@ def _introspect_snowflake(cursor: Any, view_name: str) -> IntrospectedView:
             IntrospectedField(
                 name=python_name,
                 field_type=field_type,
-                data_type=data_type,
+                data_type=py_type,
                 description=description,
                 raw_type=str(d["data_type"]),
                 source_name=source_name,
@@ -377,13 +376,14 @@ class SnowflakeEngine(Engine):
                 SnowflakeConfig(account="xy12345.us-east-1", user="username")
             )
             semolina.register("default", engine)
-            results = (
+            with (
                 Sales.query()
                 .metrics(Sales.revenue)
                 .dimensions(Sales.country)
                 .execute()
-            )
-            # Returns: [{"revenue": 1000, "country": "US"}, ...]
+            ) as cursor:
+                rows = cursor.fetchall_rows()
+            # rows[0].revenue, rows[0].country
 
     See Also:
         - semolina.config.create_engine: Builds an Engine from a config or name
@@ -403,8 +403,9 @@ class SnowflakeEngine(Engine):
         and parses the result rows into an :class:`~semolina.introspection.IntrospectedView`.
         Column ``kind`` values (``METRIC``, ``DIMENSION``, ``FACT``) are
         lowercased before use. The ``data_type`` JSON column is parsed and mapped
-        to a Python annotation string; types without a clean mapping produce a
-        ``"TODO: ..."`` placeholder so generated code remains syntactically valid.
+        to a Python annotation string; a type without a clean mapping leaves
+        ``data_type`` as None, and codegen annotates it ``Any`` with a ``# TODO:``
+        comment naming ``raw_type``.
 
         Args:
             view_name: Snowflake semantic view identifier to introspect: a bare

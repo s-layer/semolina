@@ -39,14 +39,11 @@ from pydantic import ValidationError
 from type_fidelity_probe import (
     PROBE_VIEW_NAME,
     TypeFidelityView,
-    make_probe_engine,
 )
 
 from semolina.exceptions import SemolinaMissingDependencyError, SemolinaSchemaMismatchError
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     from semolina.cursor import SemolinaCursor
     from semolina.engines.base import Engine
 
@@ -59,22 +56,6 @@ DECIMAL_FIELD = "total_order_value"
 
 UNMATCHED_REGION = "ZZ-NO-SUCH-REGION"
 """A dimension value no seed row carries, used to produce a zero-row result."""
-
-
-@pytest.fixture
-def probe_engine() -> Generator[Engine, None, None]:
-    """
-    Yield the probe's own in-memory DuckDB engine, closing its pool on teardown.
-
-    Mirrors the register/unregister/close symmetry of ``tests/conftest.py``'s ``duckdb_pool``,
-    minus the registry step: these tests execute through ``engine.execute(...)`` and never
-    resolve an engine by name.
-    """
-    from adbc_poolhouse import close_pool
-
-    engine = make_probe_engine()
-    yield engine
-    close_pool(engine._pool)
 
 
 def _decimal_cursor(engine: Engine) -> SemolinaCursor:

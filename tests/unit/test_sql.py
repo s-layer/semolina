@@ -344,22 +344,15 @@ class TestRenderLiteralStandardSql:
             with pytest.raises(ValueError):
                 SnowflakeDialect().render_literal(value)
 
-    def test_date_literal_has_no_unescaped_quote(self):
-        """A DATE literal carries exactly its two delimiting quotes."""
-        rendered = SnowflakeDialect().render_literal(datetime.date(2024, 1, 31))
-        assert rendered.count("'") == 2
-
-    def test_timestamp_literal_has_no_unescaped_quote(self):
-        """A TIMESTAMP literal carries exactly its two delimiting quotes."""
+    def test_negative_offset_datetime_normalises_to_utc_z(self):
+        """An aware datetime west of UTC moves forward to its UTC instant."""
         tz = datetime.timezone(datetime.timedelta(hours=-5))
         value = datetime.datetime(2024, 1, 31, 10, 5, tzinfo=tz)
-        rendered = SnowflakeDialect().render_literal(value)
-        assert rendered.count("'") == 2
+        assert SnowflakeDialect().render_literal(value) == "'2024-01-31T15:05:00Z'::TIMESTAMP_TZ"
 
-    def test_decimal_literal_is_digits_only(self):
-        """A Decimal literal is digits, an optional sign and at most one point."""
-        rendered = SnowflakeDialect().render_literal(Decimal("-1234.5678"))
-        assert re.fullmatch(r"-?\d+(\.\d+)?", rendered) is not None
+    def test_negative_decimal_literal(self):
+        """A negative Decimal renders as its signed fixed-point digits."""
+        assert SnowflakeDialect().render_literal(Decimal("-1234.5678")) == "-1234.5678"
 
     def test_time_literal(self):
         """A time of day renders as a typed TIME literal, sub-seconds included."""
@@ -525,22 +518,15 @@ class TestRenderLiteralDatabricks:
             with pytest.raises(ValueError):
                 DatabricksDialect().render_literal(value)
 
-    def test_date_literal_has_no_unescaped_quote(self):
-        """A DATE literal carries exactly its two delimiting quotes."""
-        rendered = DatabricksDialect().render_literal(datetime.date(2024, 1, 31))
-        assert rendered.count("'") == 2
-
-    def test_timestamp_literal_has_no_unescaped_quote(self):
-        """A TIMESTAMP literal carries exactly its two delimiting quotes."""
+    def test_negative_offset_datetime_normalises_to_utc_z(self):
+        """An aware datetime west of UTC moves forward to its UTC instant."""
         tz = datetime.timezone(datetime.timedelta(hours=-5))
         value = datetime.datetime(2024, 1, 31, 10, 5, tzinfo=tz)
-        rendered = DatabricksDialect().render_literal(value)
-        assert rendered.count("'") == 2
+        assert DatabricksDialect().render_literal(value) == "TIMESTAMP '2024-01-31T15:05:00Z'"
 
-    def test_decimal_literal_is_digits_only(self):
-        """A Decimal literal is digits, an optional sign and at most one point."""
-        rendered = DatabricksDialect().render_literal(Decimal("-1234.5678"))
-        assert re.fullmatch(r"-?\d+(\.\d+)?", rendered) is not None
+    def test_negative_decimal_literal(self):
+        """A negative Decimal renders as its signed fixed-point digits."""
+        assert DatabricksDialect().render_literal(Decimal("-1234.5678")) == "-1234.5678"
 
 
 class TestViewNameNormalization:

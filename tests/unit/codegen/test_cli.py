@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import typer
 from rich.console import Console
+from support import stderr_line
 from typer.testing import CliRunner
 
 from semolina.cli import app
@@ -42,7 +43,6 @@ from semolina.engines.base import SemolinaConnectionError, SemolinaViewNotFoundE
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from typer.testing import Result
 
 runner = CliRunner()
 
@@ -96,7 +96,9 @@ TODO_VIEW = IntrospectedView(
     view_name="my_schema.geo",
     class_name="Geo",
     fields=[
-        IntrospectedField(name="location", field_type="dimension", data_type="TODO: GEOGRAPHY"),
+        IntrospectedField(
+            name="location", field_type="dimension", data_type=None, raw_type="GEOGRAPHY"
+        ),
     ],
 )
 
@@ -329,22 +331,6 @@ class TestMultipleViews:
 # ---------------------------------------------------------------------------
 
 
-def _diagnostics(result: Result) -> str:
-    """
-    Read stderr back as one unwrapped line, so a test asserts what a message says.
-
-    Rich hard-wraps to the console width; collapsing whitespace makes the assertion
-    independent of where the wrap fell.
-
-    Args:
-        result: The ``CliRunner`` result.
-
-    Returns:
-        Stderr with every run of whitespace collapsed to a single space.
-    """
-    return " ".join(result.stderr.split())
-
-
 UNUSABLE_CLASS_NAMES = [
     pytest.param("2024Sales", id="leading-digit"),
     pytest.param("class", id="keyword"),
@@ -383,8 +369,8 @@ class TestValidityGate:
             )
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == "", result.stdout
-        assert "analytics.2024_sales" in _diagnostics(result), result.stderr
-        assert "not a valid Python class name" in _diagnostics(result), result.stderr
+        assert "analytics.2024_sales" in stderr_line(result), result.stderr
+        assert "not a valid Python class name" in stderr_line(result), result.stderr
 
     @pytest.mark.parametrize(
         ("view_name", "class_name"),
@@ -420,7 +406,7 @@ class TestValidityGate:
             result = runner.invoke(app, ["codegen", view_name, "--backend", "custom.Engine"])
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == "", result.stdout
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert view_name in diagnostics, result.stderr
         assert f"{class_name!r}" in diagnostics, result.stderr
         assert "generated module imports" in diagnostics, result.stderr
@@ -452,8 +438,8 @@ class TestValidityGate:
             result = runner.invoke(app, ["codegen", "analytics.m", "--backend", "custom.Engine"])
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == "", result.stdout
-        assert "generated module imports" in _diagnostics(result), result.stderr
-        assert binds_as in _diagnostics(result), result.stderr
+        assert "generated module imports" in stderr_line(result), result.stderr
+        assert binds_as in stderr_line(result), result.stderr
 
     def test_two_class_names_equal_after_nfkc_exit_2_naming_both(self) -> None:
         """
@@ -476,7 +462,7 @@ class TestValidityGate:
             )
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == "", result.stdout
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert '"ｓales"' in diagnostics, result.stderr
         assert "both generate a class" in diagnostics, result.stderr
 
@@ -505,7 +491,7 @@ class TestValidityGate:
             )
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == "", result.stdout
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "emea.sales" in diagnostics, result.stderr
         assert "apac.sales" in diagnostics, result.stderr
         assert "'Sales'" in diagnostics, result.stderr
@@ -532,7 +518,7 @@ class TestValidityGate:
             )
         assert result.exit_code == 1, result.output
         assert result.stdout == "", result.stdout
-        assert "does not parse" in _diagnostics(result), result.stderr
+        assert "does not parse" in stderr_line(result), result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
 
     def test_a_ruff_failure_exits_1_with_ruffs_message(self) -> None:
@@ -554,7 +540,7 @@ class TestValidityGate:
             )
         assert result.exit_code == 1, result.output
         assert result.stdout == "", result.stdout
-        assert "Failed to parse models.py" in _diagnostics(result), result.stderr
+        assert "Failed to parse models.py" in stderr_line(result), result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
 
 
@@ -614,7 +600,7 @@ class TestCredentialsNeverReachStderr:
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert SECRET not in result.output
         assert SECRET not in result.stderr
-        assert "account" in _diagnostics(result), result.stderr
+        assert "account" in stderr_line(result), result.stderr
 
     @pytest.mark.parametrize("prefix", COMMAND_PREFIXES)
     def test_a_password_from_semolina_toml_is_not_printed(
@@ -631,7 +617,7 @@ class TestCredentialsNeverReachStderr:
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert SECRET not in result.output
         assert SECRET not in result.stderr
-        assert "account" in _diagnostics(result), result.stderr
+        assert "account" in stderr_line(result), result.stderr
 
     @pytest.mark.parametrize("prefix", COMMAND_PREFIXES)
     def test_a_custom_backend_validation_error_is_redacted(self, prefix: list[str]) -> None:
@@ -650,8 +636,8 @@ class TestCredentialsNeverReachStderr:
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert FIXTURE_SECRET not in result.output
         assert FIXTURE_SECRET not in result.stderr
-        assert backend in _diagnostics(result), result.stderr
-        assert "account" in _diagnostics(result), result.stderr
+        assert backend in stderr_line(result), result.stderr
+        assert "account" in stderr_line(result), result.stderr
 
     def test_a_validation_error_from_introspect_is_redacted(self) -> None:
         """
@@ -670,7 +656,7 @@ class TestCredentialsNeverReachStderr:
         assert FIXTURE_SECRET not in result.output
         assert FIXTURE_SECRET not in result.stderr
         assert "input_value" not in result.stderr
-        assert "account" in _diagnostics(result), result.stderr
+        assert "account" in stderr_line(result), result.stderr
 
     def test_exit_for_redacts_a_validation_error_on_either_command(self) -> None:
         """``exit_for`` is the one reporter both commands use, so the redaction lives there."""
@@ -719,8 +705,8 @@ class TestTheSharedExitTable:
             )
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "adbc_driver_duckdb" in _diagnostics(result), result.stderr
-        assert "semolina[duckdb]" in _diagnostics(result), result.stderr
+        assert "adbc_driver_duckdb" in stderr_line(result), result.stderr
+        assert "semolina[duckdb]" in stderr_line(result), result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
 
     @pytest.mark.parametrize("prefix", COMMAND_PREFIXES)
@@ -741,7 +727,7 @@ class TestTheSharedExitTable:
             result = runner.invoke(app, [*prefix, "--backend", "databricks"])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "dbc install" in diagnostics, result.stderr
         assert "semolina[databricks]" not in diagnostics, result.stderr
 
@@ -760,7 +746,7 @@ class TestTheSharedExitTable:
         result = runner.invoke(app, [*prefix, "--backend", backend])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert backend in _diagnostics(result), result.stderr
+        assert backend in stderr_line(result), result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
 
     def test_an_untranslated_driver_error_while_introspecting_exits_6(self) -> None:
@@ -786,8 +772,8 @@ class TestTheSharedExitTable:
             result = runner.invoke(app, ["codegen", "analytics.sales", "--backend", "custom.E"])
 
         assert result.exit_code == EXIT_PROBE_FAILED, result.output
-        assert "relation does not exist" in _diagnostics(result), result.stderr
-        assert "analytics.sales" in _diagnostics(result), result.stderr
+        assert "relation does not exist" in stderr_line(result), result.stderr
+        assert "analytics.sales" in stderr_line(result), result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
 
     def test_an_untranslated_driver_error_under_check_exits_6(self, tmp_path: Path) -> None:
@@ -824,7 +810,7 @@ class TestTheSharedExitTable:
             )
 
         assert result.exit_code == EXIT_PROBE_FAILED, result.output
-        assert "warehouse suspended" in _diagnostics(result), result.stderr
+        assert "warehouse suspended" in stderr_line(result), result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
 
     @pytest.mark.parametrize(
@@ -1348,7 +1334,7 @@ class TestCodegenWritesToAFile:
         assert result.exit_code == 0, result.output
         assert result.stdout == "", result.stdout
         assert "class MySalesView(SemanticView" in target.read_text()
-        assert "Wrote:" in _diagnostics(result), result.stderr
+        assert "Wrote:" in stderr_line(result), result.stderr
 
     def test_stdout_and_output_are_byte_identical_and_ruff_clean(self, tmp_path: Path) -> None:
         """
@@ -1426,7 +1412,7 @@ class TestCodegenWritesToAFile:
         assert result.exit_code == 1, result.output
         assert target.read_text() == "# committed\n"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["models.py"]
-        assert "disk full" in _diagnostics(result), result.stderr
+        assert "disk full" in stderr_line(result), result.stderr
 
     def test_an_unwritable_directory_falls_back_to_writing_in_place(self, tmp_path: Path) -> None:
         """
@@ -1537,8 +1523,8 @@ class TestCodegenWritesToAFile:
             )
         assert result.exit_code == 1, result.output
         assert not isinstance(result.exception, OSError), result.exception
-        assert "could not write" in _diagnostics(result), result.stderr
-        assert "No space left on device" in _diagnostics(result), result.stderr
+        assert "could not write" in stderr_line(result), result.stderr
+        assert "No space left on device" in stderr_line(result), result.stderr
         assert target.read_text() == "# committed\n"
 
     @pytest.mark.parametrize(
@@ -1591,7 +1577,7 @@ class TestCodegenWritesToAFile:
         assert result.exit_code == 1, result.output
         assert not isinstance(result.exception, OSError), result.exception
         assert target.read_text() == "# committed\n"
-        assert message in _diagnostics(result), result.stderr
+        assert message in stderr_line(result), result.stderr
 
     @pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="needs /proc/self/fd")
     def test_a_file_descriptor_path_is_written_in_place(self, tmp_path: Path) -> None:
@@ -1815,7 +1801,7 @@ class TestCodegenWritesToAFile:
                 ],
             )
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "does not exist" in _diagnostics(result), result.stderr
+        assert "does not exist" in stderr_line(result), result.stderr
         resolve.assert_not_called()
 
     def test_an_output_that_is_a_directory_exits_2_before_connecting(self, tmp_path: Path) -> None:
@@ -1838,7 +1824,7 @@ class TestCodegenWritesToAFile:
                 ],
             )
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "is a directory" in _diagnostics(result), result.stderr
+        assert "is a directory" in stderr_line(result), result.stderr
         assert "Traceback" not in result.stderr
         assert list(tmp_path.iterdir()) == []
         resolve.assert_not_called()
@@ -1893,7 +1879,7 @@ class TestCodegenWritesToAFile:
             ],
         )
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "--model" in _diagnostics(result), result.stderr
+        assert "--model" in stderr_line(result), result.stderr
 
 
 class TestAnnotationCheckOptionValidation:
@@ -1944,7 +1930,7 @@ class TestAnnotationCheckOptionValidation:
             )
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "nope.py" in _diagnostics(result), result.stderr
+        assert "nope.py" in stderr_line(result), result.stderr
         assert "Traceback" not in result.stderr
         resolve.assert_not_called()
 
@@ -1970,7 +1956,7 @@ class TestAnnotationCheckOptionValidation:
             )
 
         assert result.exit_code == 1, result.output
-        assert "Cannot parse model file" in _diagnostics(result), result.stderr
+        assert "Cannot parse model file" in stderr_line(result), result.stderr
         # Rich may wrap inside the path, so the file is looked for with whitespace removed.
         assert str(model) in "".join(result.stderr.split()), result.stderr
         assert "Traceback" not in result.stderr
@@ -2007,8 +1993,8 @@ class TestAnnotationCheckOptionValidation:
             )
 
         assert result.exit_code == 1, result.output
-        assert "Cannot read model file" in _diagnostics(result), result.stderr
-        assert "Permission denied" in _diagnostics(result), result.stderr
+        assert "Cannot read model file" in stderr_line(result), result.stderr
+        assert "Permission denied" in stderr_line(result), result.stderr
         assert "Traceback" not in result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
         engine.introspect.assert_not_called()
@@ -2303,7 +2289,7 @@ class TestAnnotationCheckAgainstLiveDuckDB:
         )
 
         assert result.exit_code == 0, result.stderr
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "Warning:" in diagnostics, result.stderr
         assert "hand_added" in diagnostics, result.stderr
 
@@ -2334,7 +2320,7 @@ class TestAnnotationCheckAgainstLiveDuckDB:
         )
 
         assert result.exit_code == 0, result.stderr
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert f"({first_name})" in diagnostics, result.stderr
         assert f"(Old{first_name})" in diagnostics, result.stderr
 
@@ -2374,7 +2360,7 @@ class TestAnnotationCheckAgainstLiveDuckDB:
 
         assert result.exit_code == EXIT_PROBE_FAILED, result.stderr
         assert ROUTE_METADATA in result.stderr
-        assert "probe unavailable" in _diagnostics(result), result.stderr
+        assert "probe unavailable" in stderr_line(result), result.stderr
 
     def test_drift_on_a_probed_view_is_named_when_another_view_exits_6(
         self, duckdb_file_backed_db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2425,7 +2411,7 @@ class TestAnnotationCheckAgainstLiveDuckDB:
         )
 
         assert result.exit_code == EXIT_PROBE_FAILED, result.stderr
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "drift" in diagnostics.lower(), result.stderr
         assert "'sales_view'" in diagnostics.split("probe unavailable")[-1], result.stderr
 
@@ -2469,7 +2455,7 @@ class TestAnnotationCheckAgainstLiveDuckDB:
 
         assert result.exit_code == 0, result.stderr
         assert ROUTE_METADATA in result.stderr
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "unavailable" not in diagnostics, result.stderr
         assert "revenue" in diagnostics, result.stderr
 

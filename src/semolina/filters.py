@@ -137,7 +137,7 @@ class Lookup(Predicate, Generic[T]):
         Refuse ``None`` where the SQL would compare with ``NULL``.
 
         A comparison with ``NULL`` is never true, so the filter would match no row and say
-        nothing about it (D3). ``==`` and ``!=`` are the exception: the compiler turns them
+        nothing about it. ``==`` and ``!=`` are the exception: the compiler turns them
         into ``IS NULL`` and ``IS NOT NULL``.
 
         Raises:

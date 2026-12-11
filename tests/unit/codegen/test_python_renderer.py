@@ -116,7 +116,7 @@ class TestRenderViews:
         assert '"""' not in source
 
     def test_field_todo_data_type_emits_comment(self) -> None:
-        """Field with data_type starting 'TODO:' emits a # comment and Dimension[Any]()."""
+        """An unmapped field with a raw type emits a # TODO comment and Dimension[Any]()."""
         from semolina.codegen.python_renderer import render_views
 
         view = IntrospectedView(
@@ -126,12 +126,13 @@ class TestRenderViews:
                 IntrospectedField(
                     name="geo",
                     field_type="dimension",
-                    data_type='TODO: {"type": "GEOGRAPHY"}',
+                    data_type=None,
+                    raw_type='{"type": "GEOGRAPHY"}',
                 ),
             ],
         )
         source = render_views([view])
-        assert "# TODO:" in source
+        assert '# TODO: {"type": "GEOGRAPHY"}' in source
         assert "geo = Dimension[Any]()" in source
         # Comment must appear before the field assignment
         todo_idx = source.index("# TODO:")
@@ -156,7 +157,8 @@ class TestRenderViews:
                 IntrospectedField(
                     name="geo",
                     field_type="dimension",
-                    data_type='TODO: {\n  "type": "STRUCT"\n}',
+                    data_type=None,
+                    raw_type='{\n  "type": "STRUCT"\n}',
                 ),
             ],
         )
@@ -849,7 +851,7 @@ class TestRawTypeComment:
                 IntrospectedField(
                     name="geo",
                     field_type="dimension",
-                    data_type='TODO: {"type": "GEOGRAPHY"}',
+                    data_type=None,
                     raw_type='{"type": "GEOGRAPHY"}',
                 ),
             ],

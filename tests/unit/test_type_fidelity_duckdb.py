@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from type_fidelity_probe import (
     PROBE_VIEW_NAME,
-    make_probe_engine,
     probe_sql_for,
     probe_value_type,
 )
@@ -65,21 +64,6 @@ other half of the story committed.
 
 
 @pytest.fixture
-def probe_engine() -> Generator[Engine, None, None]:
-    """
-    Yield the probe's own in-memory DuckDB engine, closing its pool on teardown.
-
-    Mirrors the register/unregister/close symmetry of ``tests/conftest.py``'s
-    ``duckdb_pool``, minus the registry step: the probe never resolves an engine by name.
-    """
-    from adbc_poolhouse import close_pool
-
-    engine = make_probe_engine()
-    yield engine
-    close_pool(engine._pool)
-
-
-@pytest.fixture
 def probe_cursor(probe_engine: Engine) -> Generator[Any, None, None]:
     """Yield a live ADBC cursor on the probe engine's pool."""
     with probe_engine.connect() as conn:
@@ -94,7 +78,8 @@ def test_an_unmapped_type_still_disagrees_by_value(probe_engine: Engine, probe_c
     by_name = {field.name: field for field in view.fields}
 
     # Metadata half: the type map has no VARCHAR[] entry, so codegen emits a TODO annotation.
-    assert by_name[UNMAPPED_PROBE_FIELD].data_type == "TODO: VARCHAR[]"
+    assert by_name[UNMAPPED_PROBE_FIELD].data_type is None
+    assert by_name[UNMAPPED_PROBE_FIELD].raw_type == "VARCHAR[]"
 
     # Result half: the warehouse resolves list(VARCHAR) to an Arrow list of strings.
     sql, params = probe_sql_for(UNMAPPED_PROBE_FIELD)

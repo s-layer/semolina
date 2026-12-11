@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from type_fidelity_probe import TypeFidelityView as View
 
+from semolina import Dimension, Metric, SemanticView
+
 value_by_region = (
     View.query()
     .metrics(View.total_order_value, View.n_order_totals)
@@ -53,4 +55,24 @@ A module-level attribute that is not a query.
 The CLI must refuse a dotted path resolving to this and name the type it actually found,
 which is the difference between an error a user can act on and one that only says something
 went wrong.
+"""
+
+
+class _UnderscoredView(SemanticView, view="type_fidelity_view"):
+    """The probe view, with its dimension under a name pydantic refuses for a field."""
+
+    _region = Dimension[str](source="region")
+    total_order_value = Metric()
+
+
+underscored_region = (
+    _UnderscoredView.query()
+    .metrics(_UnderscoredView.total_order_value)
+    .dimensions(_UnderscoredView._region)
+)
+"""
+A query whose model field name has a leading underscore, which no DTO field can take.
+
+The view and its columns are real, so the probe succeeds and the refusal comes from the
+model's field name alone: the caller's to fix, not the warehouse's.
 """

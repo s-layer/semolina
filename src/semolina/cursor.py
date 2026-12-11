@@ -578,8 +578,8 @@ class SemolinaCursor(_CursorBase):
         Yield model instances batch by batch — the lazy half of :meth:`iter_into`.
 
         Private because its laziness is the thing :meth:`iter_into` exists to wrap: called
-        directly it would skip the dependency guards and the schema pre-check, which is
-        precisely the timing D-05 forbids.
+        directly it would skip the dependency guards and the schema pre-check, which must
+        refuse at the call rather than at the first iteration.
 
         Args:
             model: The Pydantic model to build.

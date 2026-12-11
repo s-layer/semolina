@@ -1,9 +1,9 @@
 """
 Resolve a query's result schema from the driver, without consulting Semolina's type map.
 
-This is the **result half** of the type-fidelity comparison Phase 47 established, promoted
-out of ``tests/type_fidelity_probe.py`` so a shipped ``semolina codegen --check`` can reach
-it: a released CLI cannot import from the test tree.
+This is the **result half** of the type-fidelity comparison, promoted out of
+``tests/type_fidelity_probe.py`` so a shipped ``semolina codegen --check`` can reach it: a
+released CLI cannot import from the test tree.
 
 **Must not import** ``semolina.codegen.type_map``, or any symbol from it — the contract this
 module carries with it out of the test tree, where it was a banner comment over the same code.
@@ -18,7 +18,7 @@ enforces this by behaviour: with the type map made wrong, ``--check`` must still
 The ``sql`` a caller passes is expected to come from a ``SQLBuilder`` /
 ``DuckDBSQLBuilder`` ``build_select_with_params`` result, never from user-supplied text:
 :func:`probe_schema`'s fallback branch wraps it as ``SELECT * FROM ({sql}) WHERE 1=0``, and
-that wrapper adds no token of its own to escape (threat T-48-14).
+that wrapper adds no token of its own to escape.
 """
 
 from __future__ import annotations

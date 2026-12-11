@@ -360,8 +360,10 @@ class SQLDialect(ABC):
         filter value when :attr:`supports_parameterized_queries` is ``False``,
         every value in a ``to_sql()`` preview, DuckDB's ``where_clause``, and
         the ``ESCAPE`` character of a LIKE lookup. This is the single audited
-        SQL-literal escaping site; subclasses override it for dialect-specific
-        string escaping rules.
+        SQL-literal escaping site. A dialect changes how a string is escaped by
+        overriding :meth:`escape_string_text` and how a boolean is spelled by
+        overriding :meth:`render_bool`; an override of this method handles the
+        dialect's extra value types and then calls ``super()``.
 
         Standard SQL escaping: a single quote is escaped by doubling it.
 
@@ -391,7 +393,7 @@ class SQLDialect(ABC):
         if value is None:
             return "NULL"
         if isinstance(value, bool):
-            return "TRUE" if value else "FALSE"
+            return self.render_bool(value)
         if isinstance(value, float) and not math.isfinite(value):
             msg = f"Cannot render non-finite float as a SQL literal: {value!r}."
             raise ValueError(msg)
@@ -432,8 +434,35 @@ class SQLDialect(ABC):
                 f"Add handling in render_literal() for this type."
             )
             raise NotImplementedError(msg)
-        escaped = text.replace("'", "''")
-        return f"{prefix}'{escaped}'"
+        return f"{prefix}'{self.escape_string_text(text)}'"
+
+    def render_bool(self, value: bool) -> str:
+        """
+        Spell a boolean as a SQL literal.
+
+        Args:
+            value: The boolean.
+
+        Returns:
+            ``TRUE`` or ``FALSE``.
+        """
+        return "TRUE" if value else "FALSE"
+
+    def escape_string_text(self, text: str) -> str:
+        """
+        Escape the text that goes between the single quotes of a string literal.
+
+        :meth:`render_literal` passes every quoted literal's text through here: a
+        string's, a UUID's and the body of a ``DATE``, ``TIMESTAMP`` or ``TIME``
+        literal. Standard SQL doubles a single quote.
+
+        Args:
+            text: The unescaped text.
+
+        Returns:
+            The text with each single quote doubled.
+        """
+        return text.replace("'", "''")
 
     @property
     @abstractmethod
@@ -556,6 +585,22 @@ class SQLDialect(ABC):
             Snowflake, 'order_id' for Databricks/DuckDB)
         """
         ...
+
+    def column_name(self, name: str, source: str | None) -> str:
+        """
+        Resolve the SQL column a field reads: its ``source`` verbatim, or its folded name.
+
+        The one rule the SELECT list, every filter and ``semolina codegen --check`` share,
+        so a predicate can never name a different column from the one the query selects.
+
+        Args:
+            name: The Python field name.
+            source: The field's ``source=`` override, or None.
+
+        Returns:
+            ``source`` when set, otherwise :meth:`normalize_identifier` of ``name``.
+        """
+        return source if source is not None else self.normalize_identifier(name)
 
     def quote_table_name(self, name: str) -> str:
         """
@@ -703,13 +748,26 @@ class SnowflakeDialect(SQLDialect):
             The literal, as :meth:`SQLDialect.render_literal` renders it, with a string's
             backslashes doubled and an aware datetime cast to ``TIMESTAMP_TZ``.
         """
-        if isinstance(value, str):
-            value = value.replace("\\", "\\\\")
         if isinstance(value, datetime.datetime) and value.tzinfo is not None:
             # A bare TIMESTAMP literal is TIMESTAMP_NTZ under Snowflake's default mapping,
             # which drops the Z and reads the value in the session's time zone.
             return f"'{_timestamp_literal_text(value)}'::TIMESTAMP_TZ"
         return super().render_literal(value)
+
+    def escape_string_text(self, text: str) -> str:
+        r"""
+        Double a string's backslashes, then its single quotes.
+
+        A Snowflake single-quoted string reads the backslash as an escape, so ``a\b``
+        becomes ``a\\b`` before the standard quote doubling.
+
+        Args:
+            text: The unescaped text.
+
+        Returns:
+            The text with backslashes doubled, then single quotes doubled.
+        """
+        return super().escape_string_text(text.replace("\\", "\\\\"))
 
     def quote_identifier(self, name: str) -> str:
         """
@@ -825,75 +883,60 @@ class DatabricksDialect(SQLDialect):
     """
 
     def render_literal(self, value: Any) -> str:
-        r"""
-        Render a Python value as a safe Spark-SQL literal.
+        """
+        Render a Python value as a Spark-SQL literal.
 
-        Spark SQL treats the backslash as an escape character inside string
-        literals, so a backslash is doubled (``\`` -> ``\\``) *before* the
-        single quote is escaped (``'`` -> ``\'``). Doing this in the wrong
-        order would corrupt a value containing both characters.
+        Spark SQL has no ``TIME`` type, so a time of day is refused; every other value is
+        rendered by :meth:`SQLDialect.render_literal`, with Spark's spelling of a boolean
+        (:meth:`render_bool`) and of an escaped string (:meth:`escape_string_text`).
 
         Args:
-            value: The Python value to render (str, int, float, bool,
-                ``decimal.Decimal``, ``datetime.date``, ``datetime.datetime``,
-                ``uuid.UUID``, a numpy scalar of any of these, or None).
+            value: The Python value to render; see :meth:`SQLDialect.render_literal`.
 
         Returns:
-            A SQL literal: ``NULL`` for None, lowercase ``true``/``false`` for
-            bool, the unquoted number for int/float, the bare fixed-point
-            digits for a Decimal (already a Spark DECIMAL, so no CAST),
-            ``DATE 'yyyy-mm-dd'`` for a date,
-            ``TIMESTAMP 'yyyy-mm-ddThh:mm:ss'`` for a datetime (aware values
-            normalized to UTC and suffixed ``Z``), or a single-quoted string
-            with backslashes and single quotes backslash-escaped.
+            The literal, as :meth:`SQLDialect.render_literal` renders it, with lowercase
+            ``true``/``false`` and backslash-escaped strings.
 
         Raises:
-            ValueError: If the value is a non-finite float (inf/-inf/nan) or a
-                non-finite Decimal (NaN/Infinity), neither of which has a valid
-                SQL numeric-literal form.
-            NotImplementedError: If the value type is not supported (a numpy
-                ``datetime64`` or ``timedelta64`` included), so the caller fails
-                loudly rather than emitting mis-escaped SQL.
+            ValueError: As :meth:`SQLDialect.render_literal`.
+            NotImplementedError: For a ``datetime.time``, and as
+                :meth:`SQLDialect.render_literal`.
         """
-        value = _python_scalar(value)
-        if value is None:
-            return "NULL"
-        if isinstance(value, bool):
-            return "true" if value else "false"
-        if isinstance(value, float) and not math.isfinite(value):
-            msg = f"Cannot render non-finite float as a SQL literal: {value!r}."
-            raise ValueError(msg)
-        if isinstance(value, int | float):
-            # A subclass's repr() is its own (an IntEnum member's is <Tier.GOLD: 1>).
-            return repr(int(value) if isinstance(value, int) else float(value))
-        if isinstance(value, decimal.Decimal):
-            if value.is_nan() or value.is_infinite():
-                msg = f"Cannot render non-finite Decimal as a SQL literal: {value!r}."
-                raise ValueError(msg)
-            # Fixed-point, never str(): a D suffix or an exponent is what makes
-            # a fractional literal a DOUBLE in Spark SQL, and a bare fractional
-            # literal is already DECIMAL -- so no CAST wrapper is needed.
-            return format(value, "f")
-        # datetime is tested BEFORE date: datetime.datetime subclasses
-        # datetime.date, exactly as bool subclasses int above. A date-first
-        # branch would silently truncate a timestamp to a whole day.
-        if isinstance(value, datetime.datetime):
-            prefix, text = "TIMESTAMP ", _timestamp_literal_text(value)
-        elif isinstance(value, datetime.date):
-            prefix, text = "DATE ", value.isoformat()
-        elif isinstance(value, uuid.UUID):
-            prefix, text = "", str(value)
-        elif isinstance(value, str):
-            prefix, text = "", value
-        else:
-            type_name = type(cast("object", value)).__name__
+        if isinstance(value, datetime.time):
             msg = (
-                f"Cannot render SQL literal for unsupported type: {type_name}. "
-                f"Add handling in render_literal() for this type."
+                "Cannot render SQL literal for unsupported type: time. Spark SQL has no TIME type."
             )
             raise NotImplementedError(msg)
-        escaped = text.replace("\\", "\\\\").replace("'", "\\'")
-        return f"{prefix}'{escaped}'"
+        return super().render_literal(value)
+
+    def render_bool(self, value: bool) -> str:
+        """
+        Spell a boolean the way Spark SQL does.
+
+        Args:
+            value: The boolean.
+
+        Returns:
+            Lowercase ``true`` or ``false``.
+        """
+        return "true" if value else "false"
+
+    def escape_string_text(self, text: str) -> str:
+        r"""
+        Backslash-escape a Spark-SQL string literal's text.
+
+        Spark SQL treats the backslash as an escape character inside string literals, so a
+        backslash is doubled (``\`` -> ``\\``) *before* the single quote is escaped
+        (``'`` -> ``\'``). Doing this in the wrong order would corrupt a value containing
+        both characters.
+
+        Args:
+            text: The unescaped text.
+
+        Returns:
+            The text with backslashes doubled, then single quotes backslash-escaped.
+        """
+        return text.replace("\\", "\\\\").replace("'", "\\'")
 
     @property
     def placeholder(self) -> str:
@@ -1167,9 +1210,7 @@ class SQLBuilder:
             SQL column name to use in generated SQL.
         """
         assert field.name is not None
-        if field.source is not None:
-            return field.source
-        return self.dialect.normalize_identifier(field.name)
+        return self.dialect.column_name(field.name, field.source)
 
     def _dimension_expression(self, field: Any) -> str:
         """
@@ -1240,12 +1281,7 @@ class SQLBuilder:
             NotImplementedError: For unknown Lookup subclasses
             TypeError: For non-Predicate input
         """
-        ph = _SLOT
-        q = self.dialect.wrap_metric if wrap else self.dialect.quote_identifier
-        escape = f" ESCAPE {self.dialect.render_literal(LIKE_ESCAPE)}"
-
         match node:
-            # -- Composite nodes -------------------------------------------
             case And(left=left, right=right):
                 l_sql, l_params = self._compile_predicate(left, wrap=wrap)
                 r_sql, r_params = self._compile_predicate(right, wrap=wrap)
@@ -1260,137 +1296,93 @@ class SQLBuilder:
                 i_sql, i_params = self._compile_predicate(inner, wrap=wrap)
                 return f"NOT ({i_sql})", i_params
 
-            # -- Leaf lookups (order matters: specific before generic) ------
-            # Predicates store Python field_name strings AND optional source= override.
-            # Column resolution mirrors _resolve_col_name: use source verbatim when set,
-            # otherwise apply dialect.normalize_identifier.
-            # `== None` and `!= None` mean IS NULL and IS NOT NULL (D3): `= NULL` is never
-            # true. Every other lookup refuses None when it is built.
-            case Exact(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                if v is None:
-                    return f"{q(nf)} IS NULL", []
-                return f"{q(nf)} = {ph}", [v]
+            case Lookup():
+                pass
 
-            case NotEqual(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                if v is None:
-                    return f"{q(nf)} IS NOT NULL", []
-                return f"{q(nf)} != {ph}", [v]
-
-            case Gt(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} > {ph}", [v]
-
-            case Gte(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} >= {ph}", [v]
-
-            case Lt(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} < {ph}", [v]
-
-            case Lte(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} <= {ph}", [v]
-
-            case In(field_name=f, value=v):
-                if not v:
-                    return "1 = 0", []
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                placeholders = ", ".join(ph for _ in v)
-                return f"{q(nf)} IN ({placeholders})", list(v)
-
-            case Between(field_name=f, value=v):
-                lo, hi = v
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} BETWEEN {ph} AND {ph}", [lo, hi]
-
-            case IsNull(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                if v:
-                    return f"{q(nf)} IS NULL", []
-                return f"{q(nf)} IS NOT NULL", []
-
-            # The prefix, suffix and iexact lookups match their value literally: its `%`, `_`
-            # and `!` are escaped and the condition names the escape. like()/ilike() take a
-            # pattern, so they pass it through untouched.
-            case StartsWith(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} LIKE {ph}{escape}", [escape_like(v) + "%"]
-
-            case IStartsWith(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} ILIKE {ph}{escape}", [escape_like(v) + "%"]
-
-            case EndsWith(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} LIKE {ph}{escape}", ["%" + escape_like(v)]
-
-            case IEndsWith(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} ILIKE {ph}{escape}", ["%" + escape_like(v)]
-
-            case Like(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} LIKE {ph}", [v]
-
-            case ILike(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} ILIKE {ph}", [v]
-
-            case IExact(field_name=f, value=v):
-                nf = (
-                    node.source if node.source is not None else self.dialect.normalize_identifier(f)
-                )
-                return f"{q(nf)} ILIKE {ph}{escape}", [escape_like(v)]
-
-            # -- Catch-all: unknown Lookup subclass or non-Predicate ---------
             case _:
-                # Cast through object to avoid reportUnknownMemberType
-                # on Lookup[Unknown] from the match narrowing
                 cls_name = type(cast("object", node)).__name__
-                if isinstance(node, Lookup):
-                    msg = (
-                        f"Unsupported lookup type: {cls_name}. "
-                        f"Add a case for it in _compile_predicate()."
-                    )
-                    raise NotImplementedError(msg)
                 msg = (
                     f"Expected Predicate, got {cls_name}. "
                     f"Use Lookup subclasses or And/Or/Not composites."
                 )
                 raise TypeError(msg)
+
+        # A lookup names its column by the same rule as the SELECT list.
+        name = self.dialect.column_name(node.field_name, node.source)
+        col = self.dialect.wrap_metric(name) if wrap else self.dialect.quote_identifier(name)
+        escape = f" ESCAPE {self.dialect.render_literal(LIKE_ESCAPE)}"
+
+        # Order matters: specific before generic.
+        match node:
+            # `== None` and `!= None` mean IS NULL and IS NOT NULL: `= NULL` is never
+            # true. Every other lookup refuses None when it is built.
+            case Exact(value=v):
+                if v is None:
+                    return f"{col} IS NULL", []
+                return f"{col} = {_SLOT}", [v]
+
+            case NotEqual(value=v):
+                if v is None:
+                    return f"{col} IS NOT NULL", []
+                return f"{col} != {_SLOT}", [v]
+
+            case Gt(value=v):
+                return f"{col} > {_SLOT}", [v]
+
+            case Gte(value=v):
+                return f"{col} >= {_SLOT}", [v]
+
+            case Lt(value=v):
+                return f"{col} < {_SLOT}", [v]
+
+            case Lte(value=v):
+                return f"{col} <= {_SLOT}", [v]
+
+            case In(value=v):
+                if not v:
+                    return "1 = 0", []
+                placeholders = ", ".join(_SLOT for _ in v)
+                return f"{col} IN ({placeholders})", list(v)
+
+            case Between(value=v):
+                lo, hi = v
+                return f"{col} BETWEEN {_SLOT} AND {_SLOT}", [lo, hi]
+
+            case IsNull(value=v):
+                if v:
+                    return f"{col} IS NULL", []
+                return f"{col} IS NOT NULL", []
+
+            # The prefix, suffix and iexact lookups match their value literally: its `%`, `_`
+            # and `!` are escaped and the condition names the escape. like()/ilike() take a
+            # pattern, so they pass it through untouched.
+            case StartsWith(value=v):
+                return f"{col} LIKE {_SLOT}{escape}", [escape_like(v) + "%"]
+
+            case IStartsWith(value=v):
+                return f"{col} ILIKE {_SLOT}{escape}", [escape_like(v) + "%"]
+
+            case EndsWith(value=v):
+                return f"{col} LIKE {_SLOT}{escape}", ["%" + escape_like(v)]
+
+            case IEndsWith(value=v):
+                return f"{col} ILIKE {_SLOT}{escape}", ["%" + escape_like(v)]
+
+            case Like(value=v):
+                return f"{col} LIKE {_SLOT}", [v]
+
+            case ILike(value=v):
+                return f"{col} ILIKE {_SLOT}", [v]
+
+            case IExact(value=v):
+                return f"{col} ILIKE {_SLOT}{escape}", [escape_like(v)]
+
+            case _:
+                msg = (
+                    f"Unsupported lookup type: {type(node).__name__}. "
+                    f"Add a case for it in _compile_predicate()."
+                )
+                raise NotImplementedError(msg)
 
     def build_select_with_params(self, query: Query) -> tuple[str, list[Any]]:
         """
@@ -1443,7 +1435,7 @@ class SQLBuilder:
         parts.append(self._build_from_clause(query))
 
         # Dimension and fact filters apply before aggregation, metric filters after it, on
-        # the wrapped metric: both warehouses refuse a metric in WHERE (D4).
+        # the wrapped metric: both warehouses refuse a metric in WHERE.
         if pre_filter is not None:
             where_sql, where_params = self._compile_predicate(pre_filter)
             parts.append(f"WHERE {where_sql}")
@@ -1469,11 +1461,11 @@ class SQLBuilder:
         """
         Refuse ``order_by()`` on a dimension or fact the query does not select.
 
-        Every dialect refuses it, so one model means the same thing everywhere (D2-4 in
-        ``53-DECISIONS.md``). On Snowflake and Databricks an aggregate query cannot order by
-        a column it does not group by. On DuckDB the field would have to be requested from
-        ``semantic_view()``, which groups the result by it and changes what one row means.
-        A metric does not group, so ordering by an unselected metric is allowed.
+        Every dialect refuses it, so one model means the same thing everywhere. On Snowflake and
+        Databricks an aggregate query cannot order by a column it does not group by. On DuckDB the
+        field would have to be requested from ``semantic_view()``, which groups the result by it and
+        changes what one row means. A metric does not group, so ordering by an unselected metric is
+        allowed.
 
         Args:
             query: Query object with ``_dimensions`` and ``_order_by_fields``.
@@ -1634,7 +1626,7 @@ class SQLBuilder:
         ``COUNTRY``, Databricks ``measure(revenue)``, and ``row.revenue`` fails on both. The
         alias is the exact attribute name, quoted so the warehouse keeps its case, and a
         ``source=`` field still selects its source column but returns under its own name.
-        WHERE and ORDER BY keep using the expression itself (D2, ``53-DECISIONS.md``).
+        WHERE and ORDER BY keep using the expression itself.
 
         Args:
             query: Query object with metrics and dimensions
@@ -1999,7 +1991,7 @@ class DuckDBSQLBuilder(SQLBuilder):
 
     Overrides ``_build_template()`` to query the ``semantic_view()`` table function
     instead of producing ``SELECT cols FROM view GROUP BY ALL``, while keeping the direct-SQL
-    semantics Snowflake has (option A in ``53-DECISIONS.md``)::
+    semantics Snowflake has::
 
         SELECT "revenue" AS "revenue", "country" AS "country"
         FROM semantic_view('sales_view', dimensions := ['country'], metrics := ['revenue'],
@@ -2243,7 +2235,7 @@ def __getattr__(name: str) -> Any:
     """
     Resolve ``Dialect``, the name :class:`SQLDialect` had before 0.7.0, with a warning.
 
-    Kept for one release (D7). The enum :class:`semolina.dialect.Dialect` is now the only
+    Kept for one release. The enum :class:`semolina.dialect.Dialect` is now the only
     thing called ``Dialect``.
 
     Args:

@@ -8,8 +8,7 @@ must produce the same annotation for the same logical column.
 
 Types without clean Python equivalents (interval, struct, map, list, union) return None,
 which signals the caller to emit a TODO comment instead — the same contract the three SQL
-mappers use, so a caller can build its own ``TODO: {dtype}`` string exactly as the three
-engines already do.
+mappers use, whose None the engines pass on as ``IntrospectedField.data_type``.
 
 Classification is by ``pyarrow.types.is_*`` predicate, never by matching ``str(dtype)``. An
 Arrow type is parameterized, so it has no stable name to look up: the string forms are
@@ -37,10 +36,10 @@ def arrow_type_to_python(dtype: pyarrow.DataType) -> str | None:
 
     Every answer here names the type a value of that column actually arrives as through
     ``RecordBatch.to_pylist()``, which is the conversion Semolina's row path performs. The
-    answers agree with :mod:`semolina.codegen.type_map` for every column measured in
-    ``47-TYPE-FIDELITY.md``, with one deliberate exception: an interval returns ``None``
-    here while ``_DUCKDB_TYPE_MAP['INTERVAL']`` still reads ``'datetime.timedelta'``. That
-    entry is known wrong (D-06, ``.planning/WINDOWS.md`` entry 6) and reproducing it would
+    answers agree with :mod:`semolina.codegen.type_map` for every column the type-fidelity
+    probe measures, with one deliberate exception: an interval returns ``None`` here while
+    ``_DUCKDB_TYPE_MAP['INTERVAL']`` still reads ``'datetime.timedelta'``. That entry is
+    known wrong and reproducing it would
     make two maps wrong in step, which reads as agreement rather than as an open question.
 
     The string is derived from :func:`arrow_type_to_runtime_type`'s class, so the annotation
@@ -117,9 +116,8 @@ def arrow_type_to_runtime_type(dtype: pyarrow.DataType) -> type | None:
     if pyarrow.types.is_boolean(dtype):
         return bool
     if pyarrow.types.is_decimal(dtype):
-        # Covers decimal128 and decimal256 at every precision and scale. 47-DECISIONS.md
-        # Decision 1: a warehouse decimal annotates decimal.Decimal on all three backends,
-        # scale 0 included.
+        # Covers decimal128 and decimal256 at every precision and scale. A warehouse decimal
+        # annotates decimal.Decimal on all three backends, scale 0 included.
         return decimal.Decimal
     if pyarrow.types.is_integer(dtype):
         return int
@@ -157,8 +155,7 @@ def arrow_type_to_runtime_type(dtype: pyarrow.DataType) -> type | None:
         # Every unit and both tz-aware and naive. `timestamp[ns]` is a sound
         # over-approximation rather than an exact answer: the value is a `pandas.Timestamp`
         # when pandas is importable and a microsecond-truncated `datetime.datetime` when it
-        # is not, and `pandas.Timestamp` subclasses `datetime.datetime` (D-04, broken
-        # window 3).
+        # is not, and `pandas.Timestamp` subclasses `datetime.datetime`.
         return datetime.datetime
     if pyarrow.types.is_time(dtype):
         return datetime.time

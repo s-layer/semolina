@@ -46,7 +46,7 @@ _ROLE_TO_CLASS = {"metric": "Metric", "dimension": "Dimension", "fact": "Fact"}
 
 # Annotation prefix -> the stdlib import line that makes the annotation resolvable.
 # Matched by substring containment against the *resolved* annotation, never by equality:
-# a metric annotation carries a ``| None`` suffix (Decision 2), so an exact-membership
+# a metric annotation carries a ``| None`` suffix, so an exact-membership
 # test would stop matching for exactly the fields that need the import, and the generated
 # module would raise NameError for datetime-typed metrics alone.
 _STDLIB_MODULE_PREFIXES: dict[str, str] = {
@@ -97,7 +97,7 @@ the constants that drive the import block, so the two cannot drift apart.
 _RAW_TYPE_COMMENT_ANNOTATIONS = frozenset({"decimal.Decimal", "JsonValue"})
 
 # Matched against the raw type's base name, normalized the way the type map normalizes its
-# own lookups. These are the D-03 cases where the annotation is a faithful description of
+# own lookups. These are the cases where the annotation is a faithful description of
 # the *value* and still says nothing about the column: a DuckDB UUID arrives as a str, a
 # JSON column as unparsed str text, an ENUM as a str from a dictionary-encoded column.
 _RAW_TYPE_COMMENT_BASE_TYPES = frozenset(
@@ -320,14 +320,14 @@ def metric_annotation(annotation: str) -> str:
     """
     Apply metric nullability to a resolved annotation.
 
-    Decision 2 (47-DECISIONS.md): metric annotations are uniformly ``T | None``. SUM, AVG,
+    Metric annotations are uniformly ``T | None``. SUM, AVG,
     MIN and MAX all return NULL for a group whose inputs are all NULL; COUNT never does and
     is a documented over-approximation.
 
     This is the ONLY place nullability is applied, and it is shared rather than duplicated:
     ``semolina codegen --check`` must decorate a *probed* annotation by the same rule before
     comparing it against a committed one, or every metric would report spurious drift. Two
-    copies of Decision 2's stance would drift apart the first time one of them was revisited.
+    copies of the rule would drift apart the first time one of them was revisited.
 
     Putting the rule in a type map or an engine instead would push ``| None`` into
     ``IntrospectedField.data_type``, which the type-fidelity artifact and ``--check`` both
@@ -367,27 +367,22 @@ def _build_model_context(view: IntrospectedView) -> _ModelContext:
         # warehouse type descriptors) so the comment can never span multiple physical
         # lines and break the generated code.
         type_comment = ""
-        if f.data_type is not None and f.data_type.startswith("TODO:"):
-            type_comment = " ".join(f.data_type.split())
-        # D-03: a mapped type loses the TODO channel, so the warehouse's own spelling is
-        # preserved here for any annotation that does not name it.
-        elif (
-            f.data_type is not None
-            and f.raw_type is not None
-            and _annotation_hides_raw_type(f.data_type, f.raw_type)
-        ):
-            type_comment = " ".join(f.raw_type.split())
-
-        # Map IntrospectedField.data_type to Python type string for Generic subscript.
-        # None data_type (unmapped warehouse type) → "Any" so generated code is valid.
-        if f.data_type is None or f.data_type.startswith("TODO:"):
+        if f.data_type is None:
+            # An unmapped warehouse type is annotated Any so the generated code is valid,
+            # and its own spelling goes in a TODO comment for the reader to replace.
             data_type_str = _TYPING_ANY
+            if f.raw_type is not None:
+                type_comment = " ".join(f"TODO: {f.raw_type}".split())
         else:
             data_type_str = f.data_type
+            # A mapped annotation that does not name the warehouse type keeps the
+            # warehouse's own spelling as a comment.
+            if f.raw_type is not None and _annotation_hides_raw_type(f.data_type, f.raw_type):
+                type_comment = " ".join(f.raw_type.split())
 
         field_class = _field_class_for(f.field_type)
         if field_class == "Metric":
-            # Decision 2, applied through the shared helper so `--check` decorates a probed
+            # Applied through the shared helper so `--check` decorates a probed
             # annotation by exactly the same rule. See :func:`metric_annotation`.
             data_type_str = metric_annotation(data_type_str)
 
@@ -609,7 +604,7 @@ def format_with_ruff(source: str) -> str:
 
     A ruff that *is* installed and fails is an error, not a fallback. Returning the
     unformatted source there would emit a file that ``ruff format --check`` rejects, with
-    exit 0 and no word to anyone (GEN-02).
+    exit 0 and no word to anyone.
 
     Args:
         source: Python source string to format.
@@ -629,7 +624,7 @@ def format_with_ruff(source: str) -> str:
 
     # `--isolated`: ruff otherwise resolves its settings from `--stdin-filename` against the
     # working directory, so a pyproject.toml there changed the generated module and
-    # regenerating from another directory produced a diff (GEN-07, A28). Generated output is
+    # regenerating from another directory produced a diff. Generated output is
     # a function of the views alone, formatted with ruff's defaults.
     formatted = _run_ruff(
         ["format", "--isolated", "--stdin-filename", "models.py", "-"], source, step="format"

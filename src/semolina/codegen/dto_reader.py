@@ -20,13 +20,13 @@ file uses, and a file the user has edited is exactly where that assumption break
 the shapes the renderer emits keeps hand-written Pydantic models that happen to share the
 module out of the report.
 
-The docstring became necessary in phase 53. Every backend now names a result column after
-its field, so the renderer omits an alias equal to the field name (ALIAS-03) and a freshly
-generated class usually carries none -- each field is a bare ``name: annotation``, which
-binds its own name. The alias rule stays for classes generated before that, and for any
-column still spelled differently from its field.
+The docstring is needed because every backend names a result column after its field, so the
+renderer omits an alias equal to the field name and a freshly generated class usually
+carries none -- each field is a bare ``name: annotation``, which binds its own name. The
+alias rule stays for classes an earlier release generated, and for any column still spelled
+differently from its field.
 
-Since D9 (2026-10-15) names resolve through :mod:`semolina.codegen.static_reader`, which
+Names resolve through :mod:`semolina.codegen.static_reader`, which
 uses griffe and still imports nothing. Three things follow. Each annotation is also recorded
 in codegen's spelling with its names resolved, so ``Optional[Decimal]`` after
 ``from decimal import Decimal`` compares equal to ``decimal.Decimal | None``. A field
@@ -34,7 +34,7 @@ inherited from a base class the user added is read as the subclass's own. And a 
 to ``validation_alias=pydantic.AliasChoices(...)`` is read: the field binds each of its
 choices, and the check accepts it when one of them is the column.
 
-**No field-like statement is skipped silently** (GEN-12). In a class the reader recognises,
+**No field-like statement is skipped silently**. In a class the reader recognises,
 a ``ClassVar`` or an underscored name is skipped, because pydantic makes neither a field.
 Anything else that is not read -- a field with a default, an alias the reader cannot
 interpret, a field declared inside an ``if`` block, a base class it cannot find -- becomes a
@@ -91,7 +91,7 @@ def has_provenance(docstring: str | None, origin: str) -> bool:
 
     A DTO class renamed by hand keeps the docstring the renderer wrote, which names the
     query it was generated from. That is what lets ``codegen-dto --check`` match it to the
-    class codegen would generate today (case D4).
+    class codegen would generate today.
 
     Args:
         docstring: A cleaned class docstring, or None.
@@ -242,7 +242,7 @@ def _is_generated(node: ast.ClassDef) -> bool:
     Returns:
         True when the class carries the renderer's provenance docstring, or declares at
         least one field through a plain-string ``validation_alias`` -- even one equal to
-        the field name, which is how every DuckDB field was written before phase 53.
+        the field name, which is how an earlier release wrote every DuckDB field.
     """
     # Cleaned, so a formatter that moves the summary to its own line still matches.
     docstring = ast.get_docstring(node)

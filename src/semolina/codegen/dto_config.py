@@ -369,7 +369,7 @@ def load_dto_config(path: Path) -> DtoConfig | None:
     )
 
     # `~` is expanded *before* the join. Joined first, `<config dir>/~/x.db` no longer starts
-    # with `~` and `expanduser` leaves it alone (A30). An absolute path after expansion makes
+    # with `~` and `expanduser` leaves it alone. An absolute path after expansion makes
     # the join return it unchanged, so `~/x.db` lands in the home directory.
     root = path.parent
     database = _string(section, "database", SECTION, path)

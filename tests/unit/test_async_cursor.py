@@ -37,7 +37,6 @@ Test classes:
 
 from __future__ import annotations
 
-import importlib.util
 import warnings
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -45,6 +44,7 @@ from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel
+from support import find_spec_without
 from type_fidelity_probe import TypeFidelityView, setup_probe_view
 
 from semolina.acursor import AsyncSemolinaCursor
@@ -905,32 +905,6 @@ async def _async_probe_cursor(engine: Any) -> AsyncSemolinaCursor:
     return cursor
 
 
-def _find_spec_without(missing: str) -> Callable[..., Any]:
-    """
-    Build a ``find_spec`` replacement that reports exactly one package absent.
-
-    A blanket ``return_value=None`` would make the *pyarrow* guard fire first inside
-    ``fetch_df``, so a test written that way would assert the wrong error's message and still
-    pass. Same helper as ``tests/unit/test_cursor.py``'s, restated so this module stays
-    self-contained.
-
-    Args:
-        missing: The importable name to report as absent.
-
-    Returns:
-        A drop-in for ``importlib.util.find_spec`` that defers to the real one for every other
-        name.
-    """
-    real = importlib.util.find_spec
-
-    def fake(name: str, package: str | None = None) -> Any:
-        if name == missing:
-            return None
-        return real(name, package)
-
-    return fake
-
-
 def _guarded_cursor(inner: Any = None) -> AsyncSemolinaCursor:
     """
     Wrap a stub in an ``AsyncSemolinaCursor`` whose teardown is clean and awaitable.
@@ -1061,7 +1035,7 @@ class TestAsyncMissingDependencyGuards:
 
         async with cursor:
             with (
-                patch("importlib.util.find_spec", side_effect=_find_spec_without(missing)),
+                patch("importlib.util.find_spec", side_effect=find_spec_without(missing)),
                 pytest.raises(SemolinaMissingDependencyError) as excinfo,
             ):
                 await getattr(cursor, method_name)()
@@ -1105,7 +1079,7 @@ class TestAsyncMissingDependencyGuards:
 
         async with cursor:
             with (
-                patch("importlib.util.find_spec", side_effect=_find_spec_without("pyarrow")),
+                patch("importlib.util.find_spec", side_effect=find_spec_without("pyarrow")),
                 pytest.raises(
                     SemolinaMissingDependencyError, match=r"pip install semolina\[pyarrow\]"
                 ),
@@ -1125,7 +1099,7 @@ class TestAsyncMissingDependencyGuards:
 
         async with cursor:
             with (
-                patch("importlib.util.find_spec", side_effect=_find_spec_without("pyarrow")),
+                patch("importlib.util.find_spec", side_effect=find_spec_without("pyarrow")),
                 pytest.raises(SemolinaMissingDependencyError) as excinfo,
             ):
                 await cursor.fetch_df()
@@ -1151,5 +1125,5 @@ class TestAsyncMissingDependencyGuards:
         cursor = _guarded_cursor(SimpleNamespace(fetch_polars=_fetch_polars, close=_close))
 
         async with cursor:
-            with patch("importlib.util.find_spec", side_effect=_find_spec_without("pyarrow")):
+            with patch("importlib.util.find_spec", side_effect=find_spec_without("pyarrow")):
                 assert await cursor.fetch_polars() is sentinel

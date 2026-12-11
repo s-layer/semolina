@@ -15,7 +15,8 @@ import contextlib
 import json
 import re
 from collections import defaultdict
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from semolina.engines.base import Engine
 
@@ -32,7 +33,6 @@ from semolina.exceptions import (
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from typing import Literal
 
     from semolina.introspection import IntrospectedView
 
@@ -231,7 +231,9 @@ def _unquote_identifier(name: str) -> str:
     return name
 
 
-_DESCRIBED_KINDS: dict[str, str] = {
+_MemberKind = Literal["dimension", "metric", "fact"]
+
+_DESCRIBED_KINDS: dict[str, _MemberKind] = {
     "DIMENSION": "dimension",
     "METRIC": "metric",
     "DERIVED_METRIC": "metric",
@@ -240,33 +242,72 @@ _DESCRIBED_KINDS: dict[str, str] = {
 """``DESCRIBE SEMANTIC VIEW``'s object kinds for members, to the kind a field takes."""
 
 
+@dataclass(frozen=True)
+class _DescribedMember:
+    """
+    One member of a semantic view, from its ``DESCRIBE SEMANTIC VIEW`` rows.
+
+    Attributes:
+        kind: The kind of field the member is.
+        data_type: Its ``DATA_TYPE`` property, or empty when the extension reports none.
+        comment: Its ``COMMENT`` property, or empty when it has none.
+        access_modifier: Its ``ACCESS_MODIFIER`` property (``PRIVATE`` hides it), or None.
+        tags: Its ``TAGS`` property, a JSON object, or None when the row is absent.
+        synonyms: Its ``SYNONYMS`` property, a JSON list, or None when the row is absent.
+    """
+
+    kind: _MemberKind
+    data_type: str = ""
+    comment: str = ""
+    access_modifier: str | None = None
+    tags: str | None = None
+    synonyms: str | None = None
+
+    @property
+    def private(self) -> bool:
+        """Whether the member is ``PRIVATE``, and so not part of the view's surface."""
+        return self.access_modifier == "PRIVATE"
+
+
 def _parse_describe_semantic_view(
     rows: list[tuple[str, str, str, str, str]],
-) -> dict[str, dict[str, str]]:
+) -> dict[str, _DescribedMember]:
     """
-    Parse DESCRIBE SEMANTIC VIEW rows into a field-name -> properties dict.
+    Parse DESCRIBE SEMANTIC VIEW rows into a member-name -> member dict.
 
     Only includes DIMENSION, METRIC, DERIVED_METRIC and FACT rows. Skips TABLE,
     RELATIONSHIP, SEMANTIC_VIEW, MATERIALIZATION, etc. A ``DERIVED_METRIC``, one built
-    from other metrics, is a metric to a query, so it is recorded as one.
+    from other metrics, is a metric to a query, so it is recorded as one. Properties
+    :class:`_DescribedMember` does not hold are skipped.
 
     Args:
         rows: Raw rows from ``DESCRIBE SEMANTIC VIEW``. Each row is a 5-tuple
             of (object_kind, object_name, parent_entity, property, property_value).
 
     Returns:
-        Dict mapping field name to its properties dict. Each properties dict
-        has a ``"kind"`` key (``"dimension"``, ``"metric"``, or ``"fact"``)
-        plus any properties from the DESCRIBE output (lowercased keys).
+        Dict mapping each member's name, in the order DESCRIBE first reports it, to the
+        member.
     """
-    fields: dict[str, dict[str, str]] = defaultdict(dict)
+    kinds: dict[str, _MemberKind] = {}
+    properties: dict[str, dict[str, str]] = defaultdict(dict)
     for object_kind, object_name, _parent_entity, prop, prop_value in rows:
         kind = _DESCRIBED_KINDS.get(object_kind)
-        if kind is not None:
-            if "kind" not in fields[object_name]:
-                fields[object_name]["kind"] = kind
-            fields[object_name][prop.lower()] = prop_value
-    return dict(fields)
+        if kind is None:
+            continue
+        kinds.setdefault(object_name, kind)
+        properties[object_name][prop.lower()] = prop_value
+    members: dict[str, _DescribedMember] = {}
+    for name, kind in kinds.items():
+        props = properties[name]
+        members[name] = _DescribedMember(
+            kind=kind,
+            data_type=props.get("data_type") or "",
+            comment=props.get("comment") or "",
+            access_modifier=props.get("access_modifier"),
+            tags=props.get("tags"),
+            synonyms=props.get("synonyms"),
+        )
+    return members
 
 
 def _view_comment(rows: list[tuple[str, str, str, str, str]]) -> str:
@@ -324,16 +365,12 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
     parsed = _parse_describe_semantic_view(raw_rows)
 
     # Categorize fields and exclude PRIVATE
-    dims = [name for name, props in parsed.items() if props["kind"] == "dimension"]
+    dims = [name for name, member in parsed.items() if member.kind == "dimension"]
     public_metrics = [
-        name
-        for name, props in parsed.items()
-        if props["kind"] == "metric" and props.get("access_modifier") != "PRIVATE"
+        name for name, member in parsed.items() if member.kind == "metric" and not member.private
     ]
     public_facts = [
-        name
-        for name, props in parsed.items()
-        if props["kind"] == "fact" and props.get("access_modifier") != "PRIVATE"
+        name for name, member in parsed.items() if member.kind == "fact" and not member.private
     ]
 
     # Step 2: Take each member's type from DESCRIBE's DATA_TYPE row where the extension
@@ -342,7 +379,7 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
     release = _extension_release(cursor)
     if release is not None and release >= _MEMBER_TYPES_SINCE:
         for described_name in (*dims, *public_metrics, *public_facts):
-            reported = parsed[described_name].get("data_type", "")
+            reported = parsed[described_name].data_type
             if reported:
                 type_map[_unquote_identifier(described_name)] = reported
 
@@ -378,9 +415,8 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
     # Build IntrospectedField list
     fields: list[IntrospectedField] = []
     columns: list[str] = []
-    for described_name, props in parsed.items():
-        # Skip PRIVATE fields
-        if props.get("access_modifier") == "PRIVATE":
+    for described_name, member in parsed.items():
+        if member.private:
             continue
 
         # DuckDB matches identifiers case-insensitively, so the name keeps its
@@ -388,26 +424,20 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
         field_name = _unquote_identifier(described_name)
         columns.append(field_name)
         sql_type = type_map.get(field_name)
-        if sql_type:
-            py_type = duckdb_type_to_python(sql_type)
-            data_type = py_type if py_type is not None else f"TODO: {sql_type}"
-        else:
-            data_type = None
+        data_type = duckdb_type_to_python(sql_type) if sql_type else None
 
-        description = props.get("comment", "")
-        field_type = cast("Literal['metric', 'dimension', 'fact']", props["kind"])
-        tags = _s_layer_tags(field_name, props.get("tags"))
+        tags = _s_layer_tags(field_name, member.tags)
 
         fields.append(
             IntrospectedField(
                 name=field_name,
-                field_type=field_type,
+                field_type=member.kind,
                 data_type=data_type,
-                description=description,
+                description=member.comment,
                 raw_type=sql_type,
                 label=tags.get(S_LAYER_LABEL) or None,
-                synonyms=synonyms_from_json(props.get("synonyms")),
-                semantic_format=semantic_format_from_tags(field_name, tags, field_type),
+                synonyms=synonyms_from_json(member.synonyms),
+                semantic_format=semantic_format_from_tags(field_name, tags, member.kind),
             )
         )
 
@@ -421,7 +451,7 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
         unread_metadata=(
             frozenset()
             if (release is not None and release >= _TAGS_SINCE)
-            or any("tags" in props for props in parsed.values())
+            or any(member.tags is not None for member in parsed.values())
             else frozenset({"label", "semantic_format"})
         ),
     )

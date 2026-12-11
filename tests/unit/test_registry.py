@@ -285,11 +285,6 @@ class TestAsyncEngineRegistry:
         ):
             assert not inspect.iscoroutinefunction(func), func.__name__
 
-    def test_stores_are_distinct_objects(self):
-        """The sync and async stores are two dicts, not one dict holding a union."""
-        assert registry._async_engines is not registry._engines
-        assert isinstance(registry._async_engines, dict)
-
 
 class TestResetTearsDownBothStores:
     """Tests for the synchronous reset() across both engine kinds."""

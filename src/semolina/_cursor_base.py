@@ -3,9 +3,8 @@ The half of the two cursors that does no I/O.
 
 :class:`~semolina.cursor.SemolinaCursor` and :class:`~semolina.acursor.AsyncSemolinaCursor`
 stay separate public classes, so a sync-style call on an async cursor cannot hand back a
-coroutine nobody awaits. They used to be separate implementations too: one file copied into
-the other with ``await`` inserted, kept in step by hand, and four shipped defects (A16, A17,
-A20, A22) were one twin changing without the other (ARCH-2).
+coroutine nobody awaits. Their shared logic lives here once, so the two cannot drift apart
+the way two hand-synchronised copies would.
 
 :class:`_CursorBase` holds what does not depend on whether a call is awaited: the cursor's
 state, turning DBAPI tuples and Arrow batches into ``Row`` objects, the drained-result and

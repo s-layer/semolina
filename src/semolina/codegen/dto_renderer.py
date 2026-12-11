@@ -4,42 +4,40 @@ Render a Pydantic DTO from a query's *probed* result schema.
 The counterpart of :mod:`semolina.codegen.python_renderer`, which generates a Semolina model
 from warehouse metadata. This one generates a plain ``pydantic.BaseModel`` from the schema
 the driver says a specific query will return, so the annotations describe the query's result
-rather than the view's declaration (DTO-07).
+rather than the view's declaration.
 
 Three properties are load-bearing and none of them are local decisions:
 
-* **Every annotation comes from** :func:`semolina.codegen.arrow_map.arrow_type_to_python`
-  (D-06). Nothing here re-derives an Arrow type. A ``decimal128`` column annotates
-  ``decimal.Decimal``, never ``float`` — which is also what Phase 49's ``.into()`` pre-check
+* **Every annotation comes from** :func:`semolina.codegen.arrow_map.arrow_type_to_python`.
+  Nothing here re-derives an Arrow type. A ``decimal128`` column annotates
+  ``decimal.Decimal``, never ``float`` — which is also what the ``.into()`` pre-check
   enforces, so re-deriving would let Semolina emit a class Semolina rejects.
 * **Fields bind to result columns by name, never by position.** Column order is each
-  builder's choice, not a contract: every builder now projects metrics before dimensions,
-  but DuckDB's ``semantic_view()`` returned dimensions first until phase 53 projected it
-  explicitly. A positional rule would tie every DTO to whichever order a builder happens to
-  emit (threat T-50-06).
-* **At most one plain-string alias per field, and usually none.** Since phase 53 every
-  builder names a result column after its field, so a field whose column carries its name is
-  emitted bare and binds that name (ALIAS-03); only a column spelled otherwise gets a
+  builder's choice, not a contract: every builder projects metrics before dimensions, but
+  DuckDB's ``semantic_view()`` on its own returns dimensions first. A positional rule would
+  tie every DTO to whichever order a builder happens to emit.
+* **At most one plain-string alias per field, and usually none.** Every builder names a
+  result column after its field, so a field whose column carries its name is
+  emitted bare and binds that name; only a column spelled otherwise gets a
   ``validation_alias``. Pydantic's multi-alias form — the one that offers a
   list of candidate spellings — is never emitted, and this module contains no mention of it
   by name so that ``grep`` over this file is an honest check rather than one the
   explanation defeats. arrowmodel's ``ArrowModelConverter.__init__`` raises
   ``NotImplementedError`` for it before either conversion path is reachable, and Semolina's
   own ``_has_unsupported_alias`` refuses it at the pre-check for the same reason — so a
-  generated DTO that emitted one would be rejected on its first use. Before phase 53 that
-  pinned a generated DTO's *names* to the backend it was probed against (the corrected D-04;
-  ``50-RESEARCH.md`` R-01 has the measured table). Its *annotations* still are (D-07), and
-  its provenance header says so.
-* **Every metric annotation is ``T | None``** (D-09), applied through
+  generated DTO that emitted one would be rejected on its first use. A generated DTO's
+  names are therefore the same on every backend; its *annotations* are still tied to the
+  backend it was probed against, and its provenance header says so.
+* **Every metric annotation is ``T | None``**, applied through
   :func:`semolina.codegen.python_renderer.metric_annotation` and never written inline here.
-  That helper is the one place 47-DECISIONS Decision 2 lives, and ``semolina codegen
+  That helper is the one place the nullability rule lives, and ``semolina codegen
   --check`` decorates probed annotations through the same call — two copies would let a
   generated DTO and a drift report disagree about nullability. COUNT never returns NULL and
-  is annotated ``int | None`` regardless: the over-approximation is deliberate and
-  documented (47-DECISIONS Decision 2), because the two errors are not symmetric. A
-  too-wide annotation is an unnecessary ``| None`` in a user's type checker; a too-narrow
-  one is a live bug, putting a ``None`` into a non-Optional field on Phase 49's fast path
-  and raising ``ValidationError`` under ``validate=True``.
+  is annotated ``int | None`` regardless: the over-approximation is deliberate, because the
+  two errors are not symmetric. A too-wide annotation is an unnecessary ``| None`` in a
+  user's type checker; a too-narrow one is a live bug, putting a ``None`` into a
+  non-Optional field on the ``.into()`` fast path and raising ``ValidationError`` under
+  ``validate=True``.
 
 A probe failure is fatal here. ``annotation_check._probe_view`` can afford a broad
 ``except Exception`` because it degrades to warehouse metadata; DTO codegen has no metadata
@@ -58,7 +56,7 @@ from jinja2 import Environment, FileSystemLoader
 # it is the single place a field's candidate result-column names are derived from the
 # dialect that built the SQL, and `semolina codegen --check` resolves annotations through
 # exactly the same list. A second copy here would drift from `--check` the first time either
-# was revisited, and the Databricks metric spelling fixed in plan 50-01 shows what that costs.
+# was revisited, and the per-backend metric spellings are where that drift would start.
 from semolina.codegen.annotation_check import _result_field_names
 from semolina.codegen.arrow_map import arrow_type_to_python
 from semolina.codegen.dto_reader import DOCSTRING_PREFIX
@@ -71,6 +69,7 @@ from semolina.codegen.python_renderer import (
     metric_annotation,
 )
 from semolina.codegen.query_resolver import is_valid_class_name, projection_only, query_fields
+from semolina.exceptions import SemolinaDtoFieldNameError
 
 if TYPE_CHECKING:
     import pyarrow
@@ -91,6 +90,7 @@ __all__ = [
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 
+
 _UNMAPPED_ANNOTATION = "Any"
 """
 The annotation for an Arrow type :func:`arrow_type_to_python` does not resolve.
@@ -109,7 +109,7 @@ Annotation prefix -> the stdlib import line that makes the annotation resolvable
 
 Matched by substring containment against the *resolved* annotation, never by equality, for
 the same reason :mod:`semolina.codegen.python_renderer` does: a metric annotation carries a
-``| None`` suffix (D-09), so an exact-membership test would drop ``import decimal`` for
+``| None`` suffix, so an exact-membership test would drop ``import decimal`` for
 exactly the fields that need it.
 """
 
@@ -184,7 +184,7 @@ class ProbedQuery:
 
     The query and the dialect travel with the schema rather than being passed alongside it,
     so a caller cannot render a schema against a dialect that did not build it. That pairing
-    is the whole of threat T-50-06's mitigation: the candidate result-column names a field
+    matters because the candidate result-column names a field
     is bound through are derived from the dialect that produced the columns, and a mismatch
     would silently bind fields to the wrong columns instead of failing.
 
@@ -200,7 +200,7 @@ class ProbedQuery:
             view-and-fields description under a heading that said "dotted path" would be
             provenance the reader cannot act on.
         query: The user's query. Read for its projection only; the probe ran against the
-            stripped twin (D-02).
+            stripped twin.
         dialect: The dialect that built the probed SQL.
         schema: The result schema the driver resolved for the query's projection.
         route: :data:`semolina.codegen.probe.ROUTE_EXECUTE_SCHEMA` or
@@ -224,7 +224,7 @@ class ProbedQuery:
         is the one value the generator interpolates that is a bare token rather than a
         string literal — nothing quotes it, and a value carrying anything else closes the
         ``class`` statement and adds module-level code to a file the documented workflow
-        tells the reader to import (threat T-50-01).
+        tells the reader to import.
 
         Checked on the dataclass rather than inside :func:`render_dtos`, so the invariant
         holds for every route into the renderer: ``render_dtos`` is public API and
@@ -252,7 +252,7 @@ def probe_query(engine: Engine, query: Query, *, class_name: str, origin: str) -
     Build a query's projection-only SQL and resolve its result schema from the driver.
 
     The query is stripped through :func:`semolina.codegen.query_resolver.projection_only`
-    before the SQL is built (D-02), which is also what guarantees the probed statement binds
+    before the SQL is built, which is also what guarantees the probed statement binds
     no parameters — the condition Snowflake's ``ExecuteSchema`` needs.
 
     There is deliberately no broad ``except Exception`` here. A probe failure propagates to
@@ -316,11 +316,10 @@ def _alias_for(dialect: SQLDialect, field: IntrospectedField, schema: pyarrow.Sc
     """
     Name the result column a projected field arrives under, checked against the schema.
 
-    Walks the dialect-derived candidates most-likely-first and returns the first one the
-    probed schema carries exactly once. This is D-03 and the corrected D-04 together: the
-    DTO's *field name* comes from the model, the *alias* is generated, and it is validated
-    against the columns the warehouse actually returned rather than assumed from the
-    dialect's own spelling rules.
+    Walks the dialect-derived candidates most-likely-first and returns the first one the probed
+    schema carries exactly once. The DTO's *field name* comes from the model, the *alias* is
+    generated, and it is validated against the columns the warehouse actually returned rather than
+    assumed from the dialect's own spelling rules.
 
     ``get_all_field_indices`` rather than ``get_field_index``, which answers ``-1`` both for
     a name the schema lacks and for one it carries twice. Collapsing those would let an
@@ -328,7 +327,7 @@ def _alias_for(dialect: SQLDialect, field: IntrospectedField, schema: pyarrow.Sc
     different column than the one it named.
 
     No candidate matching is a hard error, never a guess. A silently mis-bound alias
-    produces a DTO that loads and reports the wrong number (threat T-50-06).
+    produces a DTO that loads and reports the wrong number.
 
     Args:
         dialect: The dialect that built the probed SQL.
@@ -369,7 +368,7 @@ class _DtoFieldContext:
     Intermediate rendering context for a single DTO field.
 
     Attributes:
-        name: The Python attribute name, taken from the model's own field name (D-03).
+        name: The Python attribute name, taken from the model's own field name.
         annotation: The resolved Python annotation, already carrying ``| None`` for a
             metric. Never empty.
         alias: The result-column name as the warehouse spells it, unquoted. Read by
@@ -379,9 +378,9 @@ class _DtoFieldContext:
             second implementation of :func:`_alias_for`, and the per-backend spellings are
             exactly where that drifts.
         alias_literal: The same name as a ready-quoted Python string literal, or the empty
-            string when the alias equals ``name`` and the template emits a bare annotation
-            (ALIAS-03). Pre-quoted rather than raw so the template never interpolates an
-            unescaped warehouse string into importable source (threat T-50-01).
+            string when the alias equals ``name`` and the template emits a bare annotation.
+            Pre-quoted rather than raw so the template never interpolates an
+            unescaped warehouse string into importable source.
         type_comment: The ``TODO: <dtype>`` text emitted above the field for an Arrow type
             with no clean Python equivalent, collapsed to a single line. Empty otherwise.
     """
@@ -446,10 +445,10 @@ def _check_dto_field_name(name: str, column: str) -> None:
             every column is aliased to its field name, so that would just repeat ``name``.
 
     Raises:
-        ValueError: If ``name`` starts with an underscore.
+        SemolinaDtoFieldNameError: If ``name`` starts with an underscore.
     """
     if name.startswith("_"):
-        raise ValueError(
+        raise SemolinaDtoFieldNameError(
             f"Field {name!r} cannot become a DTO field: pydantic reserves names with a "
             f"leading underscore for private attributes. Rename the model field and give "
             f"it the warehouse spelling instead, e.g. "
@@ -473,12 +472,10 @@ def _build_dto_context(probed: ProbedQuery) -> _DtoContext:
     fields: list[_DtoFieldContext] = []
     for field in query_fields(probed.query):
         alias = _alias_for(probed.dialect, field, probed.schema)
-        _check_dto_field_name(
-            field.name, field.source_name or probed.dialect.normalize_identifier(field.name)
-        )
+        _check_dto_field_name(field.name, probed.dialect.column_name(field.name, field.source_name))
         dtype = probed.schema.field(alias).type
 
-        # D-06: the annotation comes from the Arrow map and from nowhere else. A `None`
+        # The annotation comes from the Arrow map and from nowhere else. A `None`
         # answer means "no clean Python equivalent", which becomes `Any` plus a comment
         # naming the type — the same contract the three SQL mappers and the model renderer
         # use. The comment is whitespace-collapsed so a pretty-printed nested type
@@ -488,8 +485,8 @@ def _build_dto_context(probed: ProbedQuery) -> _DtoContext:
         type_comment = "" if mapped is not None else " ".join(f"TODO: {dtype}".split())
 
         if field.field_type == "metric":
-            # D-09, applied through the shared helper so a generated DTO and a generated
-            # model decorate nullability by exactly one rule. See `metric_annotation`.
+            # Applied through the shared helper so a generated DTO and a generated model
+            # decorate nullability by exactly one rule. See `metric_annotation`.
             annotation = metric_annotation(annotation)
 
         fields.append(
@@ -497,7 +494,7 @@ def _build_dto_context(probed: ProbedQuery) -> _DtoContext:
                 name=field.name,
                 annotation=annotation,
                 alias=alias,
-                # ALIAS-03: since phase 53 every builder names a column after its field, so
+                # Every builder names a column after its field, so
                 # an alias equal to the name would only restate it. A column the warehouse
                 # still spells differently keeps one, or the field would never bind.
                 alias_literal="" if alias == field.name else _python_str_literal(alias),
@@ -509,7 +506,7 @@ def _build_dto_context(probed: ProbedQuery) -> _DtoContext:
     # class. A class is the unit that gets read in an editor's hover, quoted into a review
     # and copied into another file, and provenance that only exists at the top of the module
     # does not survive any of those. Both values are measured: the dotted path is what was
-    # resolved, the route is `ProbeResult`'s own answer (threat T-50-07).
+    # resolved, the route is `ProbeResult`'s own answer.
     return _DtoContext(
         class_name=probed.class_name,
         docstring_body=_docstring_body(
@@ -543,7 +540,7 @@ def _build_dto_import_lines(models: list[_DtoContext]) -> list[str]:
     annotations = [f.annotation for model in models for f in model.fields]
 
     # Unconditional, and it must stay the first statement after the module docstring. Every
-    # metric annotation is a `T | None` union (D-09), which is 3.10+ syntax at runtime
+    # metric annotation is a `T | None` union, which is 3.10+ syntax at runtime
     # without it — and a generated DTO's whole value is that it can be committed into a
     # service this repo knows nothing about, including one still on an older interpreter.
     # Pydantic resolves the deferred annotations through the generated module's own globals,
@@ -579,9 +576,9 @@ def _build_header_lines(
     Build the generated module's provenance header.
 
     The header exists because a generated DTO's annotations reflect one warehouse's
-    aggregation result typing, which is warehouse-defined and genuinely differs (D-07).
-    Since phase 53 its field *names* are portable -- every backend aliases each column to
-    its field (ALIAS-03) -- but its types are not, and codegen cannot paper over that and
+    aggregation result typing, which is warehouse-defined and genuinely differs.
+    Its field *names* are portable -- every backend aliases each column to
+    its field -- but its types are not, and codegen cannot paper over that and
     must not try. So the file says which backend answered and which probe route produced
     the schema.
 
@@ -636,8 +633,7 @@ def render_dtos(
     ``pydantic.BaseModel`` subclass per query. The returned source is *not* passed through
     ruff; call :func:`render_and_format_dtos` for that.
 
-    A list rather than a single value, so emitting several DTOs into one file (plan 50-03)
-    needs no signature change.
+    A list rather than a single value, so several DTOs can be emitted into one file.
 
     Args:
         probed: The probed queries, in emission order.
