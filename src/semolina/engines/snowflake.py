@@ -376,13 +376,14 @@ class SnowflakeEngine(Engine):
                 SnowflakeConfig(account="xy12345.us-east-1", user="username")
             )
             semolina.register("default", engine)
-            results = (
+            with (
                 Sales.query()
                 .metrics(Sales.revenue)
                 .dimensions(Sales.country)
                 .execute()
-            )
-            # Returns: [{"revenue": 1000, "country": "US"}, ...]
+            ) as cursor:
+                rows = cursor.fetchall_rows()
+            # rows[0].revenue, rows[0].country
 
     See Also:
         - semolina.config.create_engine: Builds an Engine from a config or name
