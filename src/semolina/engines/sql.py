@@ -1281,7 +1281,6 @@ class SQLBuilder:
             NotImplementedError: For unknown Lookup subclasses
             TypeError: For non-Predicate input
         """
-        slot = _SLOT
         match node:
             case And(left=left, right=right):
                 l_sql, l_params = self._compile_predicate(left, wrap=wrap)
@@ -1320,34 +1319,34 @@ class SQLBuilder:
             case Exact(value=v):
                 if v is None:
                     return f"{col} IS NULL", []
-                return f"{col} = {slot}", [v]
+                return f"{col} = {_SLOT}", [v]
 
             case NotEqual(value=v):
                 if v is None:
                     return f"{col} IS NOT NULL", []
-                return f"{col} != {slot}", [v]
+                return f"{col} != {_SLOT}", [v]
 
             case Gt(value=v):
-                return f"{col} > {slot}", [v]
+                return f"{col} > {_SLOT}", [v]
 
             case Gte(value=v):
-                return f"{col} >= {slot}", [v]
+                return f"{col} >= {_SLOT}", [v]
 
             case Lt(value=v):
-                return f"{col} < {slot}", [v]
+                return f"{col} < {_SLOT}", [v]
 
             case Lte(value=v):
-                return f"{col} <= {slot}", [v]
+                return f"{col} <= {_SLOT}", [v]
 
             case In(value=v):
                 if not v:
                     return "1 = 0", []
-                placeholders = ", ".join(slot for _ in v)
+                placeholders = ", ".join(_SLOT for _ in v)
                 return f"{col} IN ({placeholders})", list(v)
 
             case Between(value=v):
                 lo, hi = v
-                return f"{col} BETWEEN {slot} AND {slot}", [lo, hi]
+                return f"{col} BETWEEN {_SLOT} AND {_SLOT}", [lo, hi]
 
             case IsNull(value=v):
                 if v:
@@ -1358,25 +1357,25 @@ class SQLBuilder:
             # and `!` are escaped and the condition names the escape. like()/ilike() take a
             # pattern, so they pass it through untouched.
             case StartsWith(value=v):
-                return f"{col} LIKE {slot}{escape}", [escape_like(v) + "%"]
+                return f"{col} LIKE {_SLOT}{escape}", [escape_like(v) + "%"]
 
             case IStartsWith(value=v):
-                return f"{col} ILIKE {slot}{escape}", [escape_like(v) + "%"]
+                return f"{col} ILIKE {_SLOT}{escape}", [escape_like(v) + "%"]
 
             case EndsWith(value=v):
-                return f"{col} LIKE {slot}{escape}", ["%" + escape_like(v)]
+                return f"{col} LIKE {_SLOT}{escape}", ["%" + escape_like(v)]
 
             case IEndsWith(value=v):
-                return f"{col} ILIKE {slot}{escape}", ["%" + escape_like(v)]
+                return f"{col} ILIKE {_SLOT}{escape}", ["%" + escape_like(v)]
 
             case Like(value=v):
-                return f"{col} LIKE {slot}", [v]
+                return f"{col} LIKE {_SLOT}", [v]
 
             case ILike(value=v):
-                return f"{col} ILIKE {slot}", [v]
+                return f"{col} ILIKE {_SLOT}", [v]
 
             case IExact(value=v):
-                return f"{col} ILIKE {slot}{escape}", [escape_like(v)]
+                return f"{col} ILIKE {_SLOT}{escape}", [escape_like(v)]
 
             case _:
                 msg = (

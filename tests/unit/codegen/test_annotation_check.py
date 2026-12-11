@@ -1445,6 +1445,36 @@ class TestMetadataIsComparedToo:
         assert len(read.warnings) == 3, read.warnings
         assert report.has_drift is False, report
 
+    def test_an_argument_of_the_wrong_type_is_drift(
+        self, annotated_engine: Engine, tmp_path: pathlib.Path
+    ) -> None:
+        """
+        No warehouse holds a ``description=3`` or a string ``synonyms=``, so each drifts.
+
+        A CI gate on ``codegen --check``'s exit status must not pass a model whose metadata
+        cannot match the view, as it would if these were skipped like unreadable arguments.
+        """
+        from semolina.codegen.model_reader import read_committed_model
+
+        path = tmp_path / "models.py"
+        path.write_text(
+            "from semolina import Dimension, Metric, SemanticView\n"
+            "\n"
+            "\n"
+            "class Annotated(SemanticView, view='annotated', description='Sales by country'):\n"
+            "    country = Dimension[str](synonyms=('nation', 'land'))\n"
+            "    revenue = Metric[float | None](description=3, synonyms='sales')\n",
+            encoding="utf-8",
+        )
+
+        report = check_view(annotated_engine, "annotated", read_committed_model(path)[0])
+
+        row = row_named(report, "revenue")
+        assert row.status == STATUS_DRIFT
+        assert "description: committed 3 is not a string, warehouse 'Gross revenue'" in row.detail
+        assert "synonyms: committed 'sales' is not a collection of strings" in row.detail
+        assert row_named(report, "country").status == STATUS_MATCH, report
+
 
 class TestDuckDBTagsEndToEnd:
     """

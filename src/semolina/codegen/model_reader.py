@@ -37,7 +37,6 @@ beside the report.
 from __future__ import annotations
 
 import ast
-import dataclasses
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -106,9 +105,12 @@ class CommittedField:
             when the declaration passes none. It is not checked here: the drift check parses
             it as a block and reports one that does not parse.
         unreadable: The metadata arguments the declaration passes that the reader cannot
-            evaluate, or that are not of their argument's type (a ``label=`` that is not a
-            string, say). Each is warned about and left at its default, and the check does
-            not compare it.
+            evaluate (a function call, say). Each is warned about and left at its default,
+            and the check does not compare it.
+        wrong_typed: The metadata arguments the declaration passes with a value not of the
+            argument's type (a ``label=`` that is not a string, say), each with the value as
+            written. Each is left at its default, and the check reports it as drift: no
+            warehouse holds such a value.
     """
 
     name: str
@@ -121,6 +123,19 @@ class CommittedField:
     synonyms: tuple[str, ...] = ()
     semantic_format: object = None
     unreadable: frozenset[MetadataArgument] = frozenset()
+    wrong_typed: tuple[tuple[MetadataArgument, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class _FieldMetadata:
+    """A field declaration's metadata arguments, as :class:`CommittedField` holds them."""
+
+    label: str | None = None
+    description: str | None = None
+    synonyms: tuple[str, ...] = ()
+    semantic_format: object = None
+    unreadable: frozenset[MetadataArgument] = frozenset()
+    wrong_typed: tuple[tuple[MetadataArgument, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -343,38 +358,40 @@ class _ClassReader:
                 subscript, self.static.resolver(self.scope), self.static.final_path
             )
         source_name = self.source_name_of(statement, value)
-        return self.with_metadata(
-            statement,
-            value,
-            CommittedField(
-                name=target.id,
-                field_class=field_class,
-                annotation=annotation,
-                source_name=source_name,
-                resolved_annotation=resolved,
-            ),
+        metadata = self.metadata_of(statement, value)
+        return CommittedField(
+            name=target.id,
+            field_class=field_class,
+            annotation=annotation,
+            source_name=source_name,
+            resolved_annotation=resolved,
+            label=metadata.label,
+            description=metadata.description,
+            synonyms=metadata.synonyms,
+            semantic_format=metadata.semantic_format,
+            unreadable=metadata.unreadable,
+            wrong_typed=metadata.wrong_typed,
         )
 
-    def with_metadata(
-        self, statement: ast.stmt, call: ast.Call, committed: CommittedField
-    ) -> CommittedField:
+    def metadata_of(self, statement: ast.stmt, call: ast.Call) -> _FieldMetadata:
         """
-        Read a field declaration's metadata arguments into its committed field.
+        Read a field declaration's metadata arguments.
 
         Args:
             statement: The declaring statement, for a warning.
             call: The field constructor call.
-            committed: The field read so far, without its metadata.
 
         Returns:
-            ``committed`` with each metadata argument the reader could evaluate, and the
-            names of those it could not (each warned about) in ``unreadable``.
+            Each metadata argument the reader could evaluate; the names of those it could
+            not (each warned about) in ``unreadable``; and those of the wrong type, with
+            their values as written, in ``wrong_typed``.
         """
         label: str | None = None
         description: str | None = None
         synonyms: tuple[str, ...] = ()
         semantic_format: object = None
         unreadable: set[MetadataArgument] = set()
+        wrong_typed: list[tuple[MetadataArgument, str]] = []
         for keyword in call.keywords:
             argument = _metadata_argument(keyword.arg)
             if argument is None:
@@ -399,19 +416,14 @@ class _ClassReader:
             elif argument == "synonyms" and (read := _str_tuple(value)) is not None:
                 synonyms = read
             else:
-                self.warn(
-                    statement,
-                    f"has a {argument}= of the wrong type ({type(value).__name__}); "
-                    "it was not compared",
-                )
-                unreadable.add(argument)
-        return dataclasses.replace(
-            committed,
+                wrong_typed.append((argument, ast.unparse(keyword.value)))
+        return _FieldMetadata(
             label=label,
             description=description,
             synonyms=synonyms,
             semantic_format=semantic_format,
             unreadable=frozenset(unreadable),
+            wrong_typed=tuple(wrong_typed),
         )
 
     def literal(self, node: ast.expr) -> object:

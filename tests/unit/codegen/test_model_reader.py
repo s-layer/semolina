@@ -1209,10 +1209,8 @@ class V(SemanticView, view="v", description=make_description()):
             read.warnings
         )
 
-    def test_an_argument_of_the_wrong_type_is_warned_about_not_compared(
-        self, tmp_path: Path
-    ) -> None:
-        """A ``label=`` that is not a string has no label to compare."""
+    def test_an_argument_of_the_wrong_type_is_recorded_as_written(self, tmp_path: Path) -> None:
+        """A ``label=`` that is not a string has no label, and is kept for the check to report."""
         source = """\
 from semolina import Metric, SemanticView
 
@@ -1224,6 +1222,6 @@ class V(SemanticView, view="v"):
         revenue = read.models[0].fields["revenue"]
 
         assert _metadata_of(revenue) == _NO_METADATA
-        assert revenue.unreadable == frozenset({"label", "synonyms"})
-        assert any("label=" in w and "wrong type" in w for w in read.warnings), read.warnings
-        assert any("synonyms=" in w and "wrong type" in w for w in read.warnings), read.warnings
+        assert revenue.unreadable == frozenset()
+        assert revenue.wrong_typed == (("label", "3"), ("synonyms", "'sales'"))
+        assert read.warnings == []

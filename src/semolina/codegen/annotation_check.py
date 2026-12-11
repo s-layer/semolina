@@ -353,6 +353,14 @@ def _non_annotation_drift(
     return "; ".join(reasons)
 
 
+_ARGUMENT_TYPES = {
+    "label": "a string",
+    "description": "a string",
+    "synonyms": "a collection of strings",
+}
+"""What each metadata argument must be, for a drift line about one of the wrong type."""
+
+
 def _metadata_drift(
     compared: frozenset[str], field: IntrospectedField, committed_field: CommittedField
 ) -> str:
@@ -364,7 +372,9 @@ def _metadata_drift(
     drift but something the warehouse cannot hold. A metadata argument the declaration
     leaves out reads as empty, which is what the warehouse reports for a member without one;
     one the reader could not evaluate (``CommittedField.unreadable``, already warned about)
-    is not compared. Synonyms compare as a set, since their order carries no meaning.
+    is not compared, and one of the wrong type (``CommittedField.wrong_typed``, a ``label=3``
+    say) is drift, since no warehouse holds such a value. Synonyms compare as a set, since
+    their order carries no meaning.
 
     Args:
         compared: The metadata attribute names the engine introspects.
@@ -376,6 +386,14 @@ def _metadata_drift(
     """
     reasons: list[str] = []
     compared = compared - committed_field.unreadable
+    for argument, written in committed_field.wrong_typed:
+        if argument in compared:
+            warehouse_value: object = getattr(field, argument)
+            reasons.append(
+                f"{argument}: committed {written} is not {_ARGUMENT_TYPES[argument]}, "
+                f"warehouse {warehouse_value!r}"
+            )
+    compared = compared - {argument for argument, _ in committed_field.wrong_typed}
     if "description" in compared:
         committed = committed_field.description or ""
         if committed != field.description:
