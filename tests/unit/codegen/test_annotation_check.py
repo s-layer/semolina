@@ -42,7 +42,7 @@ from semolina.engines.base import Engine
 from semolina.engines.sql import DatabricksDialect, DuckDBDialect, SnowflakeDialect, SQLDialect
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Generator
     from pathlib import Path
 
     import pyarrow
@@ -1214,12 +1214,26 @@ class TestMetadataIsComparedToo:
         engine.dispose()
 
     @staticmethod
-    def with_metadata(model: CommittedModel, name: str, **metadata: object) -> CommittedModel:
-        """Return ``model`` with one field's metadata arguments replaced by ``metadata``."""
+    def with_metadata(
+        model: CommittedModel,
+        name: str,
+        *,
+        label: str | None = None,
+        description: str | None = None,
+        synonyms: tuple[str, ...] = (),
+        semantic_format: object = None,
+    ) -> CommittedModel:
+        """Return ``model`` with one field's metadata arguments replaced by those given."""
         import dataclasses
 
         fields = dict(model.fields)
-        fields[name] = dataclasses.replace(fields[name], metadata=metadata)
+        fields[name] = dataclasses.replace(
+            fields[name],
+            label=label,
+            description=description,
+            synonyms=synonyms,
+            semantic_format=semantic_format,
+        )
         return dataclasses.replace(model, fields=fields)
 
     def test_a_freshly_generated_model_round_trips_its_metadata(
@@ -1228,10 +1242,13 @@ class TestMetadataIsComparedToo:
         committed = committed_from_warehouse(annotated_engine, "annotated")
 
         assert committed.description == "Sales by country"
-        assert committed.fields["revenue"].metadata == {
-            "description": "Gross revenue",
-            "synonyms": ("sales",),
-        }
+        revenue = committed.fields["revenue"]
+        assert (revenue.label, revenue.description, revenue.synonyms, revenue.semantic_format) == (
+            None,
+            "Gross revenue",
+            ("sales",),
+            None,
+        )
         report = check_view(annotated_engine, "annotated", committed)
         assert report.has_drift is False, report
         assert report.detail == ""
@@ -1356,8 +1373,8 @@ class TestMetadataIsComparedToo:
         )
         committed = committed_from_warehouse(annotated_engine, "annotated")
 
-        assert committed.fields["country"].metadata["label"] == "Country"
-        assert "semantic_format" in committed.fields["country"].metadata
+        assert committed.fields["country"].label == "Country"
+        assert committed.fields["country"].semantic_format is not None
         report = check_view(annotated_engine, "annotated", committed)
         assert report.has_drift is False, report
         assert row_named(report, "country").status == STATUS_MATCH
@@ -1509,8 +1526,8 @@ class TestDuckDBTagsEndToEnd:
     def test_a_freshly_generated_model_has_no_drift(self, tagged_engine: Engine) -> None:
         committed = committed_from_warehouse(tagged_engine, "tagged")
 
-        assert committed.fields["revenue"].metadata["label"] == "Revenue"
-        assert "semantic_format" in committed.fields["revenue"].metadata
+        assert committed.fields["revenue"].label == "Revenue"
+        assert committed.fields["revenue"].semantic_format is not None
         report = check_view(tagged_engine, "tagged", committed)
         assert report.has_drift is False, report
 
@@ -1520,7 +1537,7 @@ class TestDuckDBTagsEndToEnd:
 
         committed = committed_from_warehouse(tagged_engine, "tagged")
         fields = dict(committed.fields)
-        fields["plain"] = dataclasses.replace(fields["plain"], metadata={"label": "Plain"})
+        fields["plain"] = dataclasses.replace(fields["plain"], label="Plain")
         labelled = dataclasses.replace(committed, fields=fields)
 
         row = row_named(check_view(tagged_engine, "tagged", labelled), "plain")
@@ -1535,7 +1552,7 @@ class TestSemanticFormatIsComparedByNormalForm:
     WAREHOUSE_SPEC = '{"value":{"currency":"USD"}}'
 
     @staticmethod
-    def drift(committed: Mapping[str, object], warehouse: SemanticFormat | None) -> str:
+    def drift(committed: object, warehouse: SemanticFormat | None) -> str:
         from semolina.codegen.annotation_check import _metadata_drift
 
         field = IntrospectedField("revenue", "metric", "int", semantic_format=warehouse)
@@ -1544,7 +1561,7 @@ class TestSemanticFormatIsComparedByNormalForm:
             field_class="Metric",
             annotation="int | None",
             source_name=None,
-            metadata=committed,
+            semantic_format=committed,
         )
         return _metadata_drift(frozenset({"semantic_format"}), field, committed_field)
 
@@ -1554,33 +1571,33 @@ class TestSemanticFormatIsComparedByNormalForm:
         return from_compact_json("currency", self.WAREHOUSE_SPEC)
 
     def test_the_same_block_spelled_without_defaults_matches(self) -> None:
-        committed = {"semantic_format": {"value": {"kind": "currency", "currency": "USD"}}}
+        committed = {"value": {"kind": "currency", "currency": "USD"}}
         assert self.drift(committed, self.warehouse()) == ""
 
     def test_the_normal_form_codegen_writes_matches(self) -> None:
         from s_layer_semantic_formats import from_compact_json
 
         normal = from_compact_json("currency", self.WAREHOUSE_SPEC).normal_form()
-        assert self.drift({"semantic_format": normal}, self.warehouse()) == ""
+        assert self.drift(normal, self.warehouse()) == ""
 
     def test_a_different_block_is_drift(self) -> None:
-        committed = {"semantic_format": {"value": {"kind": "currency", "currency": "EUR"}}}
+        committed = {"value": {"kind": "currency", "currency": "EUR"}}
         detail = self.drift(committed, self.warehouse())
         assert detail.startswith("semantic_format: committed ")
         assert "EUR" in detail and "USD" in detail
 
     def test_a_missing_format_against_a_tagged_member_is_drift(self) -> None:
-        assert "committed None" in self.drift({}, self.warehouse())
+        assert "committed None" in self.drift(None, self.warehouse())
 
     def test_a_format_on_an_untagged_member_is_drift(self) -> None:
-        committed = {"semantic_format": {"value": {"kind": "count"}}}
+        committed = {"value": {"kind": "count"}}
         assert "warehouse None" in self.drift(committed, None)
 
     def test_neither_side_is_not_drift(self) -> None:
-        assert self.drift({}, None) == ""
+        assert self.drift(None, None) == ""
 
     def test_an_invalid_committed_block_is_drift_not_a_crash(self) -> None:
-        committed = {"semantic_format": {"value": {"kind": "bogus"}}}
+        committed = {"value": {"kind": "bogus"}}
         assert "committed is not a valid block" in self.drift(committed, self.warehouse())
 
     @pytest.mark.parametrize("committed", ["currency", 3, ("currency",)])
@@ -1588,5 +1605,5 @@ class TestSemanticFormatIsComparedByNormalForm:
         self, committed: object
     ) -> None:
         """The reader passes on whatever literal it found, not only a dict."""
-        detail = self.drift({"semantic_format": committed}, self.warehouse())
+        detail = self.drift(committed, self.warehouse())
         assert "committed is not a valid block" in detail

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from semolina.codegen.model_reader import (
+    CommittedField,
     normalize_view_name,
     read_committed_model,
     read_committed_model_file,
@@ -42,6 +43,15 @@ class SalesView(SemanticView, view="sales_view"):
     country = Dimension[str]()
     date_key = Fact[datetime.date]()
 """
+
+
+_NO_METADATA: tuple[object, ...] = (None, None, (), None)
+"""What :func:`_metadata_of` gives for a declaration that passes no metadata argument."""
+
+
+def _metadata_of(field: CommittedField) -> tuple[object, ...]:
+    """Return a field's label, description, synonyms and semantic format, in that order."""
+    return (field.label, field.description, field.synonyms, field.semantic_format)
 
 
 def _write(tmp_path: Path, source: str, name: str = "models.py") -> Path:
@@ -1139,13 +1149,12 @@ class V(SemanticView, view="v", description="Sales by country"):
     def test_each_argument_is_read_by_value(self, tmp_path: Path) -> None:
         model = read_committed_model(_write(tmp_path, self.SOURCE))[0]
 
-        assert model.fields["revenue"].metadata == {
-            "label": "Gross revenue",
-            "description": "Revenue before refunds",
-            "synonyms": ("sales", "turnover"),
-            "semantic_format": {"value": {"kind": "currency", "currency": "USD"}},
-        }
-        assert model.fields["country"].metadata == {}
+        revenue = model.fields["revenue"]
+        assert revenue.label == "Gross revenue"
+        assert revenue.description == "Revenue before refunds"
+        assert revenue.synonyms == ("sales", "turnover")
+        assert revenue.semantic_format == {"value": {"kind": "currency", "currency": "USD"}}
+        assert _metadata_of(model.fields["country"]) == _NO_METADATA
 
     def test_the_class_description_is_read(self, tmp_path: Path) -> None:
         assert read_committed_model(_write(tmp_path, self.SOURCE))[0].description == (
@@ -1165,7 +1174,7 @@ class V(SemanticView, view="v"):
 '''
         model = read_committed_model(_write(tmp_path, source))[0]
 
-        assert model.fields["revenue"].metadata == {}
+        assert _metadata_of(model.fields["revenue"]) == _NO_METADATA
 
     def test_a_set_of_synonyms_reads_as_a_tuple(self, tmp_path: Path) -> None:
         """``Field`` takes any iterable of strings, so a set literal is a valid spelling."""
@@ -1178,7 +1187,7 @@ class V(SemanticView, view="v"):
 """
         field = read_committed_model(_write(tmp_path, source))[0].fields["country"]
 
-        assert field.metadata == {"synonyms": ("nation",)}
+        assert field.synonyms == ("nation",)
 
     def test_an_unevaluable_argument_is_warned_about_not_compared(self, tmp_path: Path) -> None:
         source = """\
@@ -1191,7 +1200,7 @@ class V(SemanticView, view="v", description=make_description()):
         read = read_committed_model_file(_write(tmp_path, source))
         model = read.models[0]
 
-        assert model.fields["revenue"].metadata == {}
+        assert _metadata_of(model.fields["revenue"]) == _NO_METADATA
         assert model.fields["revenue"].unreadable == frozenset({"label"})
         assert model.description is None
         assert model.unreadable == frozenset({"description"})
@@ -1199,3 +1208,22 @@ class V(SemanticView, view="v", description=make_description()):
         assert any("description=" in w and "not compared" in w for w in read.warnings), (
             read.warnings
         )
+
+    def test_an_argument_of_the_wrong_type_is_warned_about_not_compared(
+        self, tmp_path: Path
+    ) -> None:
+        """A ``label=`` that is not a string has no label to compare."""
+        source = """\
+from semolina import Metric, SemanticView
+
+
+class V(SemanticView, view="v"):
+    revenue = Metric[float | None](label=3, synonyms="sales")
+"""
+        read = read_committed_model_file(_write(tmp_path, source))
+        revenue = read.models[0].fields["revenue"]
+
+        assert _metadata_of(revenue) == _NO_METADATA
+        assert revenue.unreadable == frozenset({"label", "synonyms"})
+        assert any("label=" in w and "wrong type" in w for w in read.warnings), read.warnings
+        assert any("synonyms=" in w and "wrong type" in w for w in read.warnings), read.warnings

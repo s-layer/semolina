@@ -39,14 +39,13 @@ from __future__ import annotations
 import ast
 import dataclasses
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from semolina.codegen.static_reader import ClassSource, StaticModule, walk_statement
 from semolina.codegen.type_compare import ALLOWED_MODULES, canonical_annotation
 
 if TYPE_CHECKING:
     import pathlib
-    from collections.abc import Mapping
 
     import griffe
 
@@ -97,12 +96,18 @@ class CommittedField:
             spelling (``'decimal.Decimal | None'``), which is what the check compares. None
             when it uses a name or syntax the comparison cannot resolve, and the text as
             written is compared instead.
-        metadata: The metadata arguments the declaration passes, by name (``label``,
-            ``description``, ``synonyms``, ``semantic_format``), as literal values: a string,
-            a tuple of strings, or the format's dict. An attribute docstring is not read: it
-            is documentation, and only ``description=`` is compared.
+        label: The ``label=`` argument, or None when the declaration passes none.
+        description: The ``description=`` argument, or None when the declaration passes
+            none. An attribute docstring is not read: it is documentation, and only
+            ``description=`` is compared.
+        synonyms: The ``synonyms=`` argument as a tuple however it is spelled (a list or set
+            literal included); empty when the declaration passes none.
+        semantic_format: The ``semantic_format=`` argument as the literal written, or None
+            when the declaration passes none. It is not checked here: the drift check parses
+            it as a block and reports one that does not parse.
         unreadable: The metadata arguments the declaration passes that the reader cannot
-            evaluate. Each is warned about and left out of ``metadata``, and the check does
+            evaluate, or that are not of their argument's type (a ``label=`` that is not a
+            string, say). Each is warned about and left at its default, and the check does
             not compare it.
     """
 
@@ -111,8 +116,11 @@ class CommittedField:
     annotation: str
     source_name: str | None
     resolved_annotation: str | None = None
-    metadata: Mapping[str, object] = dataclasses.field(default_factory=dict)
-    unreadable: frozenset[str] = frozenset()
+    label: str | None = None
+    description: str | None = None
+    synonyms: tuple[str, ...] = ()
+    semantic_format: object = None
+    unreadable: frozenset[MetadataArgument] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -335,46 +343,76 @@ class _ClassReader:
                 subscript, self.static.resolver(self.scope), self.static.final_path
             )
         source_name = self.source_name_of(statement, value)
-        metadata, unreadable = self.metadata_of(statement, value)
-        return CommittedField(
-            name=target.id,
-            field_class=field_class,
-            annotation=annotation,
-            source_name=source_name,
-            resolved_annotation=resolved,
-            metadata=metadata,
-            unreadable=unreadable,
+        return self.with_metadata(
+            statement,
+            value,
+            CommittedField(
+                name=target.id,
+                field_class=field_class,
+                annotation=annotation,
+                source_name=source_name,
+                resolved_annotation=resolved,
+            ),
         )
 
-    def metadata_of(
-        self, statement: ast.stmt, call: ast.Call
-    ) -> tuple[dict[str, object], frozenset[str]]:
+    def with_metadata(
+        self, statement: ast.stmt, call: ast.Call, committed: CommittedField
+    ) -> CommittedField:
         """
-        Read a field declaration's metadata arguments as literal values.
+        Read a field declaration's metadata arguments into its committed field.
 
         Args:
             statement: The declaring statement, for a warning.
             call: The field constructor call.
+            committed: The field read so far, without its metadata.
 
         Returns:
-            Argument name -> value, for each metadata argument the reader could evaluate,
-            and the names of those it could not (each warned about).
+            ``committed`` with each metadata argument the reader could evaluate, and the
+            names of those it could not (each warned about) in ``unreadable``.
         """
-        metadata: dict[str, object] = {}
-        unreadable: set[str] = set()
+        label: str | None = None
+        description: str | None = None
+        synonyms: tuple[str, ...] = ()
+        semantic_format: object = None
+        unreadable: set[MetadataArgument] = set()
         for keyword in call.keywords:
-            if keyword.arg not in METADATA_ARGUMENTS:
+            argument = _metadata_argument(keyword.arg)
+            if argument is None:
                 continue
             value = self.literal(keyword.value)
             if value is _UNREADABLE:
                 self.warn(
                     statement,
-                    f"has a {keyword.arg}= the reader cannot evaluate; it was not compared",
+                    f"has a {argument}= the reader cannot evaluate; it was not compared",
                 )
-                unreadable.add(keyword.arg)
+                unreadable.add(argument)
                 continue
-            metadata[keyword.arg] = value
-        return metadata, frozenset(unreadable)
+            if argument == "semantic_format":
+                semantic_format = value
+            elif value is None:
+                pass
+            elif argument in ("label", "description") and isinstance(value, str):
+                if argument == "label":
+                    label = value
+                else:
+                    description = value
+            elif argument == "synonyms" and (read := _str_tuple(value)) is not None:
+                synonyms = read
+            else:
+                self.warn(
+                    statement,
+                    f"has a {argument}= of the wrong type ({type(value).__name__}); "
+                    "it was not compared",
+                )
+                unreadable.add(argument)
+        return dataclasses.replace(
+            committed,
+            label=label,
+            description=description,
+            synonyms=synonyms,
+            semantic_format=semantic_format,
+            unreadable=frozenset(unreadable),
+        )
 
     def literal(self, node: ast.expr) -> object:
         """
@@ -503,8 +541,50 @@ class _ClassReader:
         return [target.id for target in targets if isinstance(target, ast.Name)]
 
 
-METADATA_ARGUMENTS = ("label", "description", "synonyms", "semantic_format")
+MetadataArgument = Literal["label", "description", "synonyms", "semantic_format"]
+"""The name of a field constructor argument that carries metadata."""
+
+METADATA_ARGUMENTS: tuple[MetadataArgument, ...] = (
+    "label",
+    "description",
+    "synonyms",
+    "semantic_format",
+)
 """The field constructor arguments that carry metadata, in the order codegen writes them."""
+
+
+def _metadata_argument(name: str | None) -> MetadataArgument | None:
+    """
+    Narrow a keyword argument's name to a metadata argument.
+
+    Args:
+        name: The keyword's name, or None for a ``**kwargs`` splat.
+
+    Returns:
+        The name when it is one of :data:`METADATA_ARGUMENTS`, otherwise None.
+    """
+    for argument in METADATA_ARGUMENTS:
+        if name == argument:
+            return argument
+    return None
+
+
+def _str_tuple(value: object) -> tuple[str, ...] | None:
+    """
+    Read a literal as a tuple of strings, the shape a ``synonyms=`` argument reads as.
+
+    Args:
+        value: The evaluated literal.
+
+    Returns:
+        The tuple when it is one whose every item is a string, otherwise None.
+    """
+    if not isinstance(value, tuple):
+        return None
+    items = cast("tuple[object, ...]", value)
+    strings = tuple(item for item in items if isinstance(item, str))
+    return strings if len(strings) == len(items) else None
+
 
 _UNREADABLE = object()
 """What :meth:`_ClassReader.literal` returns for an argument it cannot evaluate."""

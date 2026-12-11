@@ -379,26 +379,19 @@ def _metadata_drift(
         A human-readable description, or the empty string when nothing differs.
     """
     reasons: list[str] = []
-    metadata = committed_field.metadata
     compared = compared - committed_field.unreadable
     if "description" in compared:
-        committed = metadata.get("description") or ""
+        committed = committed_field.description or ""
         if committed != field.description:
             reasons.append(f"description: committed {committed!r}, warehouse {field.description!r}")
-    if "label" in compared:
-        committed_label = metadata.get("label")
-        if committed_label != field.label:
-            reasons.append(f"label: committed {committed_label!r}, warehouse {field.label!r}")
-    if "synonyms" in compared:
-        committed_synonyms = metadata.get("synonyms", ())
-        if not isinstance(committed_synonyms, tuple) or set(
-            cast("tuple[object, ...]", committed_synonyms)
-        ) != set(field.synonyms):
-            reasons.append(
-                f"synonyms: committed {committed_synonyms!r}, warehouse {field.synonyms!r}"
-            )
+    if "label" in compared and committed_field.label != field.label:
+        reasons.append(f"label: committed {committed_field.label!r}, warehouse {field.label!r}")
+    if "synonyms" in compared and set(committed_field.synonyms) != set(field.synonyms):
+        reasons.append(
+            f"synonyms: committed {committed_field.synonyms!r}, warehouse {field.synonyms!r}"
+        )
     if "semantic_format" in compared:
-        format_drift = _format_drift(metadata.get("semantic_format"), field.semantic_format)
+        format_drift = _format_drift(committed_field.semantic_format, field.semantic_format)
         if format_drift:
             reasons.append(format_drift)
     return "; ".join(reasons)
