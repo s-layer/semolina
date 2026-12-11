@@ -552,6 +552,44 @@ class TestAFailureNeverBecomesADto:
         assert result.stdout == "", result.stdout
 
 
+UNDERSCORED_REGION = "codegen.fixtures.dto_queries.underscored_region"
+"""A query over the probe view whose model names its dimension ``_region``."""
+
+
+class TestAModelFieldADtoCannotTakeIsTheCallersToFix:
+    """
+    A model field with a leading underscore exits 2, not 6.
+
+    The probe succeeds: the view and its columns are real. What fails is the model's field
+    name, which pydantic refuses for a field and the caller can rename. Exit 6 says the
+    warehouse failed to describe the query, which would send the caller looking there.
+    """
+
+    @pytest.mark.usefixtures("data_fetch_guard")
+    def test_generating_exits_2(self, type_fidelity_file_backed_db: Path) -> None:
+        result = _invoke(type_fidelity_file_backed_db, UNDERSCORED_REGION)
+
+        assert result.exit_code == EXIT_INVALID_BACKEND, result.output
+        assert result.stdout == ""
+        assert "leading underscore" in _diagnostics(result)
+
+    @pytest.mark.usefixtures("data_fetch_guard")
+    def test_checking_exits_2(self, type_fidelity_file_backed_db: Path, tmp_path: Path) -> None:
+        committed = tmp_path / "dtos.py"
+        committed.write_text("import pydantic\n", encoding="utf-8")
+
+        result = _invoke(
+            type_fidelity_file_backed_db,
+            UNDERSCORED_REGION,
+            "--check",
+            "--output",
+            str(committed),
+        )
+
+        assert result.exit_code == EXIT_INVALID_BACKEND, result.output
+        assert "leading underscore" in _diagnostics(result)
+
+
 class TestGeneratedSourceIsCheckedBeforeItIsWritten:
     """
     The rendered module parses and formats, or nothing is written (GEN-01, GEN-02).
