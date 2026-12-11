@@ -6,6 +6,30 @@ Changelog
 What changed in each Semolina release. The full history of earlier releases is on the
 `GitHub releases page <https://github.com/s-layer/semolina/releases>`_.
 
+0.11.0 (2026-12-11)
+-------------------
+
+**Changed: ``codegen-dto`` exits 2 for a field name a DTO can't take.** A model field whose
+name starts with an underscore made ``semolina codegen-dto`` exit 6 ("Probe failed"),
+although the probe had succeeded. The command now exits 2, on generation and on
+``--check`` runs, and the error is the new
+:py:class:`~semolina.exceptions.SemolinaDtoFieldNameError`, a ``SemolinaError`` and a
+``ValueError``. Rename the field. If a script checks for exit 6 here, check for 2 instead.
+See :ref:`howto-dto-codegen`.
+
+**Changed: an unmapped introspected type is** ``None``.
+:py:attr:`IntrospectedField.data_type <semolina.introspection.IntrospectedField.data_type>`
+is now ``None`` for a warehouse type Semolina can't map, instead of a
+``"TODO: <raw type>"`` string; ``raw_type`` still holds the warehouse's name for it. Generated models are unchanged: the TODO comment is now built from ``raw_type``.
+
+**Changed: higher dependency floors.** The ``pandas`` extra now requires pandas 2.2.2 or
+later, up from 2.0.0, and the ``polars`` extra polars 1.3.0 or later, up from 1.0.0. These
+are the oldest releases that work: pandas before 2.2.2 fails to import with numpy 2, and
+polars before 1.3.0 can't read the driver's Arrow stream, so ``fetch_polars()`` raised.
+The ``cli`` extra now requires typer 0.20.1 or later, up from 0.12.0: older typer breaks
+with click 8.2 and later. A CI job now runs the test suite on the lowest declared version
+of each dependency.
+
 0.10.0 (2026-11-20)
 -------------------
 
