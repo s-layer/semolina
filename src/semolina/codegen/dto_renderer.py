@@ -69,6 +69,7 @@ from semolina.codegen.python_renderer import (
     metric_annotation,
 )
 from semolina.codegen.query_resolver import is_valid_class_name, projection_only, query_fields
+from semolina.exceptions import SemolinaDtoFieldNameError
 
 if TYPE_CHECKING:
     import pyarrow
@@ -88,6 +89,7 @@ __all__ = [
 
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
+
 
 _UNMAPPED_ANNOTATION = "Any"
 """
@@ -443,10 +445,10 @@ def _check_dto_field_name(name: str, column: str) -> None:
             every column is aliased to its field name, so that would just repeat ``name``.
 
     Raises:
-        ValueError: If ``name`` starts with an underscore.
+        SemolinaDtoFieldNameError: If ``name`` starts with an underscore.
     """
     if name.startswith("_"):
-        raise ValueError(
+        raise SemolinaDtoFieldNameError(
             f"Field {name!r} cannot become a DTO field: pydantic reserves names with a "
             f"leading underscore for private attributes. Rename the model field and give "
             f"it the warehouse spelling instead, e.g. "

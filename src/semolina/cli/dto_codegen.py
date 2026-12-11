@@ -56,6 +56,7 @@ import typer
 # `_labelled` is the one place this CLI's "never hand rich a bare string" rule lives; a
 # second copy of either would drift from the command users already have.
 from semolina.cli.codegen import (
+    EXIT_INVALID_BACKEND,
     EXIT_PROBE_FAILED,
     STAGE_SETUP,
     STAGE_WAREHOUSE,
@@ -730,11 +731,14 @@ def _run_check(probed: Sequence[ProbedQuery], target: Path) -> None:
         typer.Exit: 0 when every class matches,
             :data:`~semolina.cli.codegen.EXIT_ANNOTATION_DRIFT` (5) when any drifted,
             :data:`~semolina.cli.codegen.EXIT_PROBE_FAILED` (6) when a field's alias could
-            not be resolved against the probed schema, or 1 for a file that cannot be read.
+            not be resolved against the probed schema,
+            :data:`~semolina.cli.codegen.EXIT_INVALID_BACKEND` (2) when a model field's name
+            cannot be a DTO field's, or 1 for a file that cannot be read.
     """
     from semolina.cli.codegen import EXIT_ANNOTATION_DRIFT
     from semolina.codegen.dto_check import check_dto
     from semolina.codegen.dto_reader import has_provenance, read_committed_dto_file
+    from semolina.exceptions import SemolinaDtoFieldNameError
 
     try:
         read = read_committed_dto_file(target)
@@ -781,6 +785,10 @@ def _run_check(probed: Sequence[ProbedQuery], target: Path) -> None:
             matched_names.add(committed.class_name)
         try:
             report = check_dto(p, committed)
+        except SemolinaDtoFieldNameError as e:
+            # As on a generation run: the model's field name, the caller's to change.
+            _stderr.print(_labelled("Error:", "bold red", f" {e}"))
+            raise typer.Exit(code=EXIT_INVALID_BACKEND) from e
         except ValueError as e:
             # `_alias_for` raising, the same failure a generation run reports as 6. A check
             # cannot answer here either: the field binds to no column, so there is no
@@ -998,6 +1006,7 @@ def codegen_dto(
 
     from semolina.codegen.dto_renderer import render_and_format_dtos
     from semolina.codegen.python_renderer import GeneratedSourceError, ruff_available
+    from semolina.exceptions import SemolinaDtoFieldNameError
 
     try:
         source = render_and_format_dtos(
@@ -1009,6 +1018,11 @@ def codegen_dto(
         # would hand them a module that fails on import or fails `ruff format --check`.
         _stderr.print(_labelled("Error:", "bold red", f" {e}"))
         raise typer.Exit(code=1) from e
+    except SemolinaDtoFieldNameError as e:
+        # The probe worked; a model field's name is one no DTO field can take. The model is
+        # the caller's to change, so this is their option to fix, not the warehouse failing.
+        _stderr.print(_labelled("Error:", "bold red", f" {e}"))
+        raise typer.Exit(code=EXIT_INVALID_BACKEND) from e
     except ValueError as e:
         # `_alias_for` raising: a projected field matches no result column, or matches more
         # than one. The message already names the field, every candidate tried and every

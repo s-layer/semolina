@@ -614,7 +614,8 @@ Exit codes
    * - ``2``
      - Invalid option: an unrecognized or omitted ``--backend``, a backend whose driver is
        not installed or that cannot be built with no arguments, a ``QUERY_PATH`` that does
-       not resolve to a query, a ``--view`` field list a model could not declare, a
+       not resolve to a query, a ``--view`` field list a model could not declare, a model
+       field whose name starts with an underscore (a DTO field cannot take it), a
        malformed ``[tool.semolina.dto]`` section, two routes given at once, ``--name``
        passed with more than one DTO, a class name that is not a valid Python identifier, is
        a name the generated module imports (``Any``, ``pydantic``), or collides with another
