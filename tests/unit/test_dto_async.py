@@ -382,7 +382,7 @@ class TestAsyncIterIntoFailFast:
 
     async def test_iter_into_is_neither_a_coroutine_nor_an_async_generator_function(self) -> None:
         """
-        The structural counterpart: ``iter_into`` is a plain method, and only the impl is lazy.
+        The structural counterpart: ``iter_into`` is a plain method.
 
         Both halves matter. An ``async def`` would defer the body to the caller's first
         ``await``; an ``async def`` containing ``yield`` would defer it to the first
@@ -391,7 +391,6 @@ class TestAsyncIterIntoFailFast:
         """
         assert not inspect.iscoroutinefunction(AsyncSemolinaCursor.iter_into)
         assert not inspect.isasyncgenfunction(AsyncSemolinaCursor.iter_into)
-        assert inspect.isasyncgenfunction(AsyncSemolinaCursor._aiter_into_impl)
         assert inspect.iscoroutinefunction(AsyncSemolinaCursor.into)
 
     async def test_iter_into_without_arrowmodel_raises_at_call(self) -> None:

@@ -317,16 +317,13 @@ class TestIterIntoFailFast:
 
     def test_iter_into_is_not_a_generator_function(self) -> None:
         """
-        ``iter_into`` returns an iterator it did not itself yield from.
+        ``iter_into`` is a plain method, so its checks run when it is called.
 
-        The structural counterpart to the test above: a generator function's return value is
-        a generator *object*, and the method's own frame never runs. Asserting the returned
-        object is not the method's own generator pins the shape rather than the symptom.
+        A generator function's body would not run until the first ``next()``.
         """
         import inspect
 
         assert not inspect.isgeneratorfunction(SemolinaCursor.iter_into)
-        assert inspect.isgeneratorfunction(SemolinaCursor._iter_into_impl)  # noqa: SLF001
 
     def test_iter_into_without_arrowmodel_raises_at_call(self) -> None:
         """A missing arrowmodel is reported at the call, naming the extra that fixes it."""

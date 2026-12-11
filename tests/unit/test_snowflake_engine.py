@@ -484,7 +484,7 @@ class TestSnowflakeEngineIntrospect:
             describe_rows=[("DIMENSION", "COUNTRY", "T", "SYNONYMS", "nation, land")],
         )
         engine = _make_snowflake_engine()
-        with _patch_connect(engine, cursor), pytest.raises(Exception, match="SYNONYMS"):
+        with _patch_connect(engine, cursor), pytest.raises(ValueError, match="SYNONYMS"):
             engine.introspect("sales_view")
 
     def test_introspect_executes_correct_sql(self) -> None:

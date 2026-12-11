@@ -83,7 +83,10 @@ class TestAsyncExecute:
         """
         inner_pool = async_duckdb_engine._pool._pool
 
-        with pytest.raises(Exception, match="no_such_view"):
+        import adbc_driver_manager
+
+        # The driver's own error: aexecute does not translate a binder failure.
+        with pytest.raises(adbc_driver_manager.DatabaseError, match="no_such_view"):
             await async_duckdb_engine.aexecute(MissingSales.query().metrics(MissingSales.total))
 
         assert inner_pool.checkedout() == 0
