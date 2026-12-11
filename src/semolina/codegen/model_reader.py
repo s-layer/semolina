@@ -8,11 +8,11 @@ source, which interprets the file structurally and **executes nothing**.
 Importing the module would work — ``__orig_class__`` survives at runtime, so
 ``Metric[decimal.Decimal | None]()`` is introspectable — and it is still the wrong route.
 Importing runs whatever the file's module level contains, which in CI means running code
-out of a repo checkout because someone passed ``--model`` (threat T-48-19). D9 measured a
-credential-free subprocess as well, and it does not help: the imported code can still read
+out of a repo checkout because someone passed ``--model``. A credential-free subprocess
+does not help either: the imported code can still read
 the credentials on disk. It also requires the file to be an importable package member.
 
-Since D9 (2026-10-15) the reading goes through :mod:`semolina.codegen.static_reader`, which
+The reading goes through :mod:`semolina.codegen.static_reader`, which
 uses griffe to resolve names without importing anything:
 
 * a field is recognised by what its constructor *refers to*, so ``semolina.Metric[T]()``,
@@ -25,7 +25,7 @@ uses griffe to resolve names without importing anything:
   (:func:`semolina.codegen.type_compare.canonical_annotation`), so ``Optional[Decimal]``
   compares equal to ``decimal.Decimal | None``.
 
-**No field-like statement is skipped silently** (GEN-12). A statement the reader positively
+**No field-like statement is skipped silently**. A statement the reader positively
 identifies as *not* a field (a class with no ``view=`` keyword, a ``ClassVar``, a call to a
 builtin such as ``dict[str, int]()``) is skipped. Anything else that might declare a field
 and is not read — a constructor whose name does not resolve, a field declared inside an

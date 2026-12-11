@@ -1,7 +1,7 @@
 """
 DTO codegen subcommand: generate Pydantic result DTOs from the queries a project runs.
 
-A sibling command rather than a flag on ``semolina codegen`` (O-02, decided 2026-08-15).
+A sibling command rather than a flag on ``semolina codegen``.
 The two commands share every option they have in common — ``--backend``, ``--database``,
 the diagnostics idiom and the exit-code vocabulary — and they are reused from
 :mod:`semolina.cli.codegen` rather than copied. What they do not share is the *positional*
@@ -83,8 +83,8 @@ __all__ = [
 
 # `EXIT_PROBE_FAILED` (6) -- a probe failure, or a projected field the probed result carries
 # no column for -- is imported above. It lives beside the other codes in
-# `semolina.cli.codegen` since GEN-04 gave both commands one exception-to-exit table, and
-# `codegen` now exits 6 for the same driver failure at the same stage.
+# `semolina.cli.codegen`, because both commands share one exception-to-exit table, and
+# `codegen` exits 6 for the same driver failure at the same stage.
 
 
 @dataclass(frozen=True)
@@ -172,7 +172,7 @@ def _derived_class_name(entry: DtoEntry) -> str:
     Name the class an entry generates when it did not name one itself.
 
     A query entry is named after its attribute (``revenue_by_region`` ->
-    ``RevenueByRegion``, D-05). A view entry has no attribute, so it is named after the
+    ``RevenueByRegion``). A view entry has no attribute, so it is named after the
     view the way ``semolina codegen`` names that view's model —
     ``analytics.daily_sales`` -> ``DailySales``, ``analytics."Order Book"`` ->
     ``OrderBook`` — so a view's model and its DTO cannot disagree. Both are overridable,
@@ -221,13 +221,13 @@ def _named(entries: Sequence[DtoEntry], *, name: str | None) -> list[tuple[DtoEn
     declares ``class <name>(pydantic.BaseModel):`` with the name written in as a bare token,
     so it is the one value on this path that no escaper can make safe — a name carrying a
     newline and a statement produces a *valid* module that runs that statement when the user
-    imports it (threat T-50-01). A view's derived name is always an identifier, but a
+    imports it. A view's derived name is always an identifier, but a
     query's is not sanitized: its rule capitalizes the attribute name it was given and
     nothing more, so it is checked like the rest.
     :func:`~semolina.codegen.query_resolver.is_valid_class_name` is the check; refusing here
     is what stands in for the quoting that every other interpolated value gets.
 
-    Duplicate names are refused as well. Several queries render into one module (O-03), and
+    Duplicate names are refused as well. Several queries render into one module, and
     two classes with the same name in one file is not an error Python reports: the second
     definition silently replaces the first, so the user would get a file that imports
     cleanly and is missing a DTO. Two queries whose *attribute* names collide across
@@ -482,7 +482,7 @@ def _announce_database_override(inputs: _Inputs, *, from_environment: bool) -> N
 
     The override is documented, and it is still what a stray ``export`` does without anyone
     meaning it: the run probes a different database than the committed file names, and the
-    generated file says nothing about which (A31). A ``--database`` flag on the command line
+    generated file says nothing about which. A ``--database`` flag on the command line
     is not announced -- typing it is the announcement.
 
     Args:
@@ -518,7 +518,7 @@ def _resolve_check_target(output: Path | None, *, check: bool) -> Path | None:
     Name the committed file a ``--check`` run compares against.
 
     ``--check`` reads the same path ``--output`` writes, rather than taking a second option,
-    which is how ``semolina codegen`` pairs them too since GEN-06. Here, in config mode,
+    which is how ``semolina codegen`` pairs them too. Here, in config mode,
     the destination already has a *value*, so a bare ``semolina codegen-dto --check`` verifies
     exactly the file a bare ``semolina codegen-dto`` would write. That is the whole point in
     CI, and a second option naming the same file would be one more thing to keep in step.
@@ -745,13 +745,13 @@ def _run_check(probed: Sequence[ProbedQuery], target: Path) -> None:
         _stderr.print(_labelled("Error:", "bold red", f" {e}"))
         raise typer.Exit(code=1) from e
 
-    # Everything the reader could not read is said, never dropped (GEN-12).
+    # Everything the reader could not read is said, never dropped.
     for warning in read.warnings:
         _stderr.print(_labelled("Warning:", "yellow", f" {target}: {warning}"))
 
     by_name = {dto.class_name: dto for dto in read.dtos}
     generated_names = {p.class_name for p in probed}
-    # A class renamed by hand is matched by the provenance docstring codegen wrote (D4),
+    # A class renamed by hand is matched by the provenance docstring codegen wrote,
     # but only a class no query claims by name, and only once.
     unclaimed = [dto for dto in read.dtos if dto.class_name not in generated_names]
     matched_names: set[str] = set()
@@ -983,8 +983,8 @@ def codegen_dto(
         # `_resolve_backend` does not merely name a backend: `create_engine` builds the
         # adbc-poolhouse pool, and poolhouse opens a connection while doing it. So the
         # driver's own failure to reach the database surfaces HERE, before `_probe_all`
-        # exists to catch it, and the shared table reports it as 4 (UAT test 7, measured
-        # 2026-08-16: it used to exit 1 with a raw traceback).
+        # exists to catch it, and the shared table reports it as 4 rather than exiting 1
+        # with a raw traceback.
         exit_for(e, stage=STAGE_SETUP)
         raise
 

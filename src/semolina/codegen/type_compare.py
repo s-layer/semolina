@@ -5,7 +5,7 @@ Both ``--check`` commands compare an annotation a committed file declares with t
 codegen would write today. Compared as strings, ``Optional[decimal.Decimal]``,
 ``decimal.Decimal | None``, ``None | Decimal`` (after ``from decimal import Decimal``) and
 ``'decimal.Decimal | None'`` are four different answers, and three of them read as drift
-although every one names the same type (cases M1 and D1 in the D9 corpus).
+although every one names the same type.
 
 This module reduces an annotation to a canonical form and writes that form back in
 codegen's own spelling, so the existing comparison can stay a string comparison:
@@ -22,7 +22,7 @@ codegen's own spelling, so the existing comparison can stay a string comparison:
 names, dotted names, subscripts, ``|`` and constants. Names are resolved only inside
 :data:`ALLOWED_MODULES`; anything else, a user's own class for instance, makes the reduction
 give up, and the caller then falls back to comparing the text as written. Giving up is
-always safe: it is exactly the comparison ``--check`` made before D9.
+always safe: it is the plain text comparison.
 """
 
 from __future__ import annotations
@@ -404,7 +404,7 @@ def compared_annotation(field: _CommittedAnnotation) -> str:
 
     Returns:
         The annotation with its names resolved, or the text as written when the reader could
-        not resolve it, which is the comparison ``--check`` made before D9.
+        not resolve it, to be compared as text.
     """
     if field.resolved_annotation is not None:
         return field.resolved_annotation

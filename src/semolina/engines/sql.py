@@ -1436,7 +1436,7 @@ class SQLBuilder:
         parts.append(self._build_from_clause(query))
 
         # Dimension and fact filters apply before aggregation, metric filters after it, on
-        # the wrapped metric: both warehouses refuse a metric in WHERE (D4).
+        # the wrapped metric: both warehouses refuse a metric in WHERE.
         if pre_filter is not None:
             where_sql, where_params = self._compile_predicate(pre_filter)
             parts.append(f"WHERE {where_sql}")
@@ -1462,11 +1462,11 @@ class SQLBuilder:
         """
         Refuse ``order_by()`` on a dimension or fact the query does not select.
 
-        Every dialect refuses it, so one model means the same thing everywhere (D2-4 in
-        ``53-DECISIONS.md``). On Snowflake and Databricks an aggregate query cannot order by
-        a column it does not group by. On DuckDB the field would have to be requested from
-        ``semantic_view()``, which groups the result by it and changes what one row means.
-        A metric does not group, so ordering by an unselected metric is allowed.
+        Every dialect refuses it, so one model means the same thing everywhere. On Snowflake and
+        Databricks an aggregate query cannot order by a column it does not group by. On DuckDB the
+        field would have to be requested from ``semantic_view()``, which groups the result by it and
+        changes what one row means. A metric does not group, so ordering by an unselected metric is
+        allowed.
 
         Args:
             query: Query object with ``_dimensions`` and ``_order_by_fields``.
@@ -1627,7 +1627,7 @@ class SQLBuilder:
         ``COUNTRY``, Databricks ``measure(revenue)``, and ``row.revenue`` fails on both. The
         alias is the exact attribute name, quoted so the warehouse keeps its case, and a
         ``source=`` field still selects its source column but returns under its own name.
-        WHERE and ORDER BY keep using the expression itself (D2, ``53-DECISIONS.md``).
+        WHERE and ORDER BY keep using the expression itself.
 
         Args:
             query: Query object with metrics and dimensions
@@ -1992,7 +1992,7 @@ class DuckDBSQLBuilder(SQLBuilder):
 
     Overrides ``_build_template()`` to query the ``semantic_view()`` table function
     instead of producing ``SELECT cols FROM view GROUP BY ALL``, while keeping the direct-SQL
-    semantics Snowflake has (option A in ``53-DECISIONS.md``)::
+    semantics Snowflake has::
 
         SELECT "revenue" AS "revenue", "country" AS "country"
         FROM semantic_view('sales_view', dimensions := ['country'], metrics := ['revenue'],
@@ -2236,7 +2236,7 @@ def __getattr__(name: str) -> Any:
     """
     Resolve ``Dialect``, the name :class:`SQLDialect` had before 0.7.0, with a warning.
 
-    Kept for one release (D7). The enum :class:`semolina.dialect.Dialect` is now the only
+    Kept for one release. The enum :class:`semolina.dialect.Dialect` is now the only
     thing called ``Dialect``.
 
     Args:

@@ -5,22 +5,22 @@ This is the engine behind ``semolina codegen --check``. It answers one question 
 does the annotation sitting in the user's committed model still describe the type that
 column arrives as? The authority is the **result schema** — what the driver says the query
 will return — resolved by :func:`semolina.codegen.probe.probe_schema`, with the warehouse's
-own metadata as a *labelled* fallback (Decision 3, 47-DECISIONS.md).
+own metadata as a *labelled* fallback.
 
-**Not a byte-diff.** TYPE-07's wording is "still match the warehouse's current *result
-schema*". Regenerating the model and diffing the text would compare against the **metadata**
-route, which is the route Phase 47 measured as disagreeing with the result schema — so a
+**Not a byte-diff.** The question is whether the model still matches the warehouse's current
+*result schema*. Regenerating the model and diffing the text would compare against the
+**metadata** route, which measurably disagrees with the result schema for some types — so a
 byte-diff would answer a different question, and would also flag pure formatting noise.
 Per-field comparison against a probed schema is the design; do not "simplify" it back.
 
 **The route is always reported.** A green ``--check`` that silently fell back to warehouse
 metadata would be indistinguishable from a probed one, which is false assurance rather than
-assurance (threat T-48-24). Every row carries ``execute-schema``, ``zero-row`` or
+assurance. Every row carries ``execute-schema``, ``zero-row`` or
 :data:`ROUTE_METADATA`.
 
 **No row value ever reaches a report.** Rows carry field names, annotation strings, routes
 and a status — nothing else. The probe fetches no rows by construction, so no value is even
-in scope (threat T-48-22).
+in scope.
 
 **Metadata drifts too.** A field's ``description=``, ``label=``, ``synonyms=`` and
 ``semantic_format=`` are compared against what the engine introspects
@@ -30,11 +30,10 @@ warehouse is what the model was generated from, so the committed copy is the sta
 
 The generation path is deliberately untouched by all of this: ``semolina codegen`` still
 builds models from warehouse metadata. Making generation probe-primary needs a canonical
-query builder, an offline fallback chain and route recording in emitted source; that is
-Phase 50's DTO-07/DTO-09 and D-01 defers it explicitly. The accepted consequence is that
-generating a model and immediately checking it can legitimately report drift wherever the
-two routes still disagree — Phase 47's central finding, surfaced rather than suppressed
-(D-02).
+query builder, an offline fallback chain and route recording in emitted source, which it
+does not have. The accepted consequence is that generating a model and immediately checking
+it can legitimately report drift wherever the two routes still disagree, surfaced rather
+than suppressed.
 """
 
 from __future__ import annotations
@@ -88,7 +87,7 @@ Route used when no probe examined this field, because the warehouse does not hav
 The row exists because the *committed model* declares the field; ``probed`` is
 :data:`ABSENT` and nothing resolved it. Borrowing the probe's route here would make the
 report claim a query looked at a column it never selected — the same false assurance
-:data:`ROUTE_METADATA` exists to prevent, from the other direction (threat T-48-24).
+:data:`ROUTE_METADATA` exists to prevent, from the other direction.
 """
 
 STATUS_MATCH = "match"
@@ -242,7 +241,7 @@ def _result_field_names(dialect: SQLDialect, field: IntrospectedField) -> list[s
     """
     Name the result column an introspected field could arrive under, most likely first.
 
-    Since phase 53 every builder aliases each selected column to its Python field name, so
+    Every builder aliases each selected column to its Python field name, so
     the field name leads the list and is what every backend returns. The rest are
     fallbacks for a schema that names a column some other way: the resolved warehouse name,
     then its SELECT-clause spelling (``wrap_metric`` for a metric, the quoted identifier
@@ -250,9 +249,8 @@ def _result_field_names(dialect: SQLDialect, field: IntrospectedField) -> list[s
     this stays correct by construction rather than by a table of per-backend spellings.
 
     The result-column spelling of an *unaliased* metric -- Databricks' ``measure(revenue)``,
-    Snowflake's upper-cased ``AGG("GROSS REVENUE")`` -- is no longer offered. It came from
-    ``Dialect.metric_result_column_name``, which existed only to read pre-53 recordings and
-    was deleted with them in 53-05 (D2-5).
+    Snowflake's upper-cased ``AGG("GROSS REVENUE")`` -- is not offered: no builder emits an
+    unaliased metric.
 
     Args:
         dialect: The engine's dialect.
@@ -518,7 +516,7 @@ def _probe_view(
             finally:
                 cursor.close()
     except Exception as e:  # noqa: BLE001 - any probe failure is a fallback, not a crash
-        # Decision 3 makes metadata a *labelled* fallback rather than a failure mode. The
+        # Metadata is a *labelled* fallback rather than a failure mode. The
         # catch is broad on purpose: the caller's alternative is a traceback for a mode whose
         # whole job is to report, and the route on every row records that this happened.
         return None, f"{type(e).__name__}: {e}"
@@ -534,13 +532,13 @@ def _annotations_agree(committed: str, probed: str) -> bool:
     """
     Compare a committed annotation with the probed one.
 
-    Both arrive in codegen's spelling with their names resolved (D9's type comparison, see
+    Both arrive in codegen's spelling with their names resolved (see
     :mod:`semolina.codegen.type_compare`), so ``Optional[Decimal]`` and
     ``decimal.Decimal | None`` are already the same string here. What is left is string
     equality, with one exception: ``Any`` and ``Any | None`` are the same type. The
     documented ``Metric()`` shorthand is read back as ``Any``, while a probed metric the
-    maps cannot type becomes ``Any | None`` by Decision 2, so an untyped metric on an
-    untyped column reported drift on every run (GEN-09, A32). ``Any`` is not made a
+    maps cannot type becomes ``Any | None`` by metric nullability, so an untyped metric on an
+    untyped column reported drift on every run. ``Any`` is not made a
     wildcard: against a concrete probed type it still drifts, because codegen would now
     write that type.
 
@@ -564,8 +562,8 @@ def _match_renamed_fields(
     does not have, but whose resolved column (``source=`` or its folded name) is the column
     of a warehouse field the model does not declare by name, is the same field under another
     name: ``sales_region = Dimension[str](source="region")`` builds exactly the SQL the
-    generated ``region = Dimension[str]()`` builds (case M5). Hand-edited generated files
-    are a supported input (D9).
+    generated ``region = Dimension[str]()`` builds. Hand-edited generated files
+    are a supported input.
 
     Args:
         dialect: The engine's dialect, for the identifier folding rule.

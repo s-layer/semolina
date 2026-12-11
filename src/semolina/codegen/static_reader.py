@@ -2,8 +2,7 @@
 Read a committed file's names, base classes and constants without importing it.
 
 Both ``--check`` commands read a file the user points at: a committed model module, or a
-committed DTO module. Decision D9 (2026-10-15) settled how. The file is **parsed, never
-imported**, so nothing in it runs, and `griffe <https://mkdocstrings.github.io/griffe/>`_
+committed DTO module. The file is **parsed, never imported**, so nothing in it runs, and `griffe <https://mkdocstrings.github.io/griffe/>`_
 (the ``griffelib`` distribution) supplies what plain :func:`ast.parse` lacks:
 
 * every name a statement uses resolves through the file's own imports, so
@@ -22,7 +21,7 @@ their qualified name through the import statement alone.
 Statements are still read from :mod:`ast` nodes by the two readers,
 :mod:`semolina.codegen.model_reader` and :mod:`semolina.codegen.dto_reader`, because they
 must see every statement in a class body, including the ones they cannot interpret. That is
-what lets them warn about a field-like statement instead of dropping it (GEN-12). This
+what lets them warn about a field-like statement instead of dropping it. This
 module gives them the resolution: :class:`StaticModule` loads the file, and its methods
 answer "what does this name refer to", "which classes does this class inherit fields from"
 and "what string does this constant hold".

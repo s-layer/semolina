@@ -639,8 +639,9 @@ class AsyncSemolinaCursor(_CursorBase):
         self._reading = _claim_read(self._reading, "iter_into()")
 
         # No `await` and no `yield` in this body, deliberately — either one would move the
-        # work above into the caller's first await or first `async for`, which is the timing
-        # D-05 forbids. Everything lazy lives in the async generator function below.
+        # work above into the caller's first await or first `async for`, and a refusal must
+        # come from the call itself. Everything lazy lives in the async generator function
+        # below.
         return self._aiter_into_impl(model, validate=validate)
 
     async def _aiter_into_impl(self, model: type[_M], *, validate: bool) -> AsyncIterator[_M]:
@@ -648,8 +649,8 @@ class AsyncSemolinaCursor(_CursorBase):
         Yield model instances batch by batch — the lazy half of :meth:`iter_into`.
 
         Private because its laziness is the thing :meth:`iter_into` exists to wrap: called
-        directly it would skip the dependency guards and the schema pre-check, which is
-        precisely the timing D-05 forbids.
+        directly it would skip the dependency guards and the schema pre-check, which must
+        refuse at the call rather than at the first iteration.
 
         The reader comes from :meth:`_open_reader`, this cursor's own bookkeeping, and not
         from the underlying poolhouse cursor. That is what records the reader so :meth:`aclose`

@@ -2,7 +2,7 @@
 Resolve a user's query object into the inputs DTO codegen needs.
 
 DTO codegen is pointed at an *importable query* — ``myapp.queries.revenue_by_region``, a
-module-level ``Query`` the user already built with ``Model.query().metrics(...)`` (D-01).
+module-level ``Query`` the user already built with ``Model.query().metrics(...)``.
 This module is the whole of the "get from a dotted path to something the renderer can
 probe" step: import it, strip it down to its projection, name the class it will become, and
 describe its fields in the shape the shared candidate-name helper already speaks.
@@ -66,18 +66,18 @@ def resolve_query(dotted_path: str) -> Query:
 
     The path is split with ``rpartition(".")`` exactly the way
     ``semolina.cli.codegen._resolve_backend`` splits ``--backend
-    mypackage.backends.CustomEngine``. Dotted path, never ``module:attr`` — the repo
-    already published the first convention and D-01 keeps DTO codegen on it.
+    mypackage.backends.CustomEngine``. Dotted path, never ``module:attr`` — ``--backend``
+    already published the first convention, and DTO codegen keeps to it.
 
     **Importing the user's module executes it, top to bottom.** Module-level code runs:
     connections open, environment variables are read, decorators fire. That is inherent to
     generating code from an importable object rather than from a string, and it is already
-    true of ``--backend dotted.path.ClassName``. It is named here (threat T-50-02) rather
+    true of ``--backend dotted.path.ClassName``. It is named here rather
     than defended against, because there is no defence that still leaves the feature
     working. Point this at code you trust, the same way you would ``python -c 'import
     myapp.queries'``.
 
-    **The working directory is appended to ``sys.path``, never prepended** (threat T-50-03).
+    **The working directory is appended to ``sys.path``, never prepended**.
     Appending is what lets ``myapp.queries`` resolve when the CLI runs from a project root
     without an installed package. Prepending would let a file in the working directory
     shadow an installed distribution of the same name — so a stray ``pydantic.py`` beside
@@ -240,7 +240,7 @@ def build_query(
     :func:`semolina.codegen.annotation_check._result_field_names` derives — reads a real
     field object owned by a real model. A hand-assembled query would be a second
     implementation of the builder, and the first thing it would drift on is the per-backend
-    metric spelling that plan 50-01 had to fix once already.
+    metric spelling.
 
     The names are the *warehouse's* field names, and they are also the generated DTO's
     attribute names. There is no ``source=`` equivalent here: a warehouse field whose name
@@ -363,7 +363,7 @@ def projection_only(query: Query) -> Query:
     """
     Return the query with everything but its projection removed.
 
-    The DTO is derived from the projection and nothing else (D-02), so a filtered, ordered,
+    The DTO is derived from the projection and nothing else, so a filtered, ordered,
     limited query and its unfiltered twin produce the same DTO. A ``WHERE`` clause changes
     which rows come back, not what shape they are.
 
@@ -401,9 +401,9 @@ def class_name_for(attribute_name: str, *, reserved: frozenset[str] = frozenset(
     """
     Derive the generated DTO's class name from the query attribute's name.
 
-    ``revenue_by_region`` becomes ``RevenueByRegion`` (D-05). The dotted path already
+    ``revenue_by_region`` becomes ``RevenueByRegion``. The dotted path already
     carries the name, so nothing has to be invented and nothing has to be asked for; the
-    CLI's ``--name`` override (plan 50-03) replaces the answer rather than the rule.
+    CLI's ``--name`` override replaces the answer rather than the rule.
 
     A Python attribute is already an identifier, so this rule mostly capitalizes. Two
     capitalized names still cannot be emitted: a keyword (``none`` becomes ``None``), and
@@ -447,7 +447,7 @@ def is_valid_class_name(name: str) -> bool:
     interpolated as a bare token, which makes it the one value DTO codegen emits that
     ``python_renderer._python_str_literal`` cannot cover: there is no literal to escape it
     into, because a class name *is* code. This check is what stands in for the escaping, and
-    it buys the same property (threat T-50-01) — a value that is not a single Python
+    it buys the same property — a value that is not a single Python
     identifier can close the ``class`` statement and open whatever it likes after it, which
     is module-level code execution in a file the documented workflow tells the reader to
     redirect to disk and import.
@@ -590,8 +590,7 @@ def _introspected(
 
     Returns:
         The adapter record. ``data_type`` is always ``None``: DTO codegen resolves every
-        annotation from the probed result schema (D-06), so a declared type would be the one
-        source DTO-07 forbids.
+        annotation from the probed result schema, never from a declared type.
 
     Raises:
         RuntimeError: If the field was never bound to a model class, so it has no name.
@@ -610,7 +609,7 @@ def query_fields(query: Query) -> list[IntrospectedField]:
 
     ``semolina.codegen.annotation_check._result_field_names`` derives a field's candidate
     result-column names from the dialect that built the SQL, and it takes an
-    ``IntrospectedField``. DTO codegen calls no ``introspect()`` (D-08), so the record is
+    ``IntrospectedField``. DTO codegen calls no ``introspect()``, so the record is
     built from the query's own field objects instead: the projection already separates
     ``_metrics`` from ``_dimensions``, so a field's role is known without asking a
     warehouse.

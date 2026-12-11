@@ -1,13 +1,13 @@
 """
 Structural pre-check between a result schema and a Pydantic DTO's field annotations.
 
-This is how ``.into(DTO)`` satisfies DTO-03. arrowmodel's fast path builds instances with
-``model_construct`` and performs no per-value validation, so a ``decimal128`` column landing
-in a ``float``-annotated field produces a quietly wrong value and raises nothing. Its
-validated path does something worse for the case this project cares most about: it *coerces*
-the ``Decimal`` to a ``float``, losing the precision, and also raises nothing. So the check
-below is not a nicety layered on top of arrowmodel — on a money column it is the only
-mechanism in Semolina that catches the mismatch, on either setting of ``validate=``.
+This is how ``.into(DTO)`` refuses a DTO that does not fit its result. arrowmodel's fast path builds
+instances with ``model_construct`` and performs no per-value validation, so a ``decimal128`` column
+landing in a ``float``-annotated field produces a quietly wrong value and raises nothing. Its
+validated path does something worse for the case this project cares most about: it *coerces* the
+``Decimal`` to a ``float``, losing the precision, and also raises nothing. So the check below is not
+a nicety layered on top of arrowmodel — on a money column it is the only mechanism in Semolina that
+catches the mismatch, on either setting of ``validate=``.
 
 **Schema only. No rows.** The check reads ``cursor.description``, which the driver has
 already resolved: it fetches nothing, issues no query, and creates no reader. That is also
@@ -21,9 +21,9 @@ construction, and that must stay true of anything added here.
 union of classes. Everything else — :data:`typing.Any`, an Arrow type
 :func:`~semolina.codegen.arrow_map.arrow_type_to_runtime_type` does not map, a
 ``TypeAliasType`` such as :data:`pydantic.JsonValue`, a bare ``Annotated``, an unreduceable
-parameterized generic — passes silently with no verdict. DTO-03 asks for "an error rather
-than a silently wrong-typed value", not for a second type checker, and every false positive
-here is a call site that worked yesterday.
+parameterized generic — passes silently with no verdict. The aim is an error rather than a
+silently wrong-typed value, not a second type checker, and every false positive here is a
+call site that worked yesterday.
 
 Nothing is imported from :mod:`semolina.codegen.annotation_check`, despite the family
 resemblance of the report shape. That comparator is string-against-string over a *textually
@@ -97,8 +97,8 @@ class FieldMismatch:
             the field's *primary* key (``validation_alias``, then ``alias``, then
             ``field_name``), which is the spelling the user wrote and can act on. For
             :data:`REASON_DUPLICATE` it is the key the result carries more than once. Differs
-            from ``field_name`` exactly when the DTO declares an alias. Since phase 53 every
-            builder names a result column after its field, so that is the case only for a
+            from ``field_name`` exactly when the DTO declares an alias. Every builder names a
+            result column after its field, so that is the case only for a
             DTO written against a column spelled some other way.
         expected: The annotation the DTO declares, rendered for a human.
         got: What the result actually offers. For :data:`REASON_TYPE` this carries both the
@@ -133,9 +133,9 @@ def resolve_column_keys(
     that matched on a different key than the converter would either pass a DTO arrowmodel then
     rejects, or reject one it would have converted fine. Two of its rules matter here:
 
-    * **ALIAS-01, the priority order** — ``validation_alias``, then ``alias``, then the field
+    * **The priority order** — ``validation_alias``, then ``alias``, then the field
       name. Exactly one of the three is the field's primary key.
-    * **ALIAS-02, accept-by-name** — when the model's ``model_config`` sets ``populate_by_name``
+    * **Accept-by-name** — when the model's ``model_config`` sets ``populate_by_name``
       or ``validate_by_name``, arrowmodel appends the *field name* to its lookup map as well,
       so an aliased field is satisfied by a column spelled either way. The appended names come
       after every alias, which is why the alias still wins when a result carries both
@@ -235,15 +235,16 @@ def _has_unsupported_alias(field_info: FieldInfo) -> bool:
 
     ``AliasChoices`` offers a list of alternative spellings and ``AliasPath`` addresses a
     position inside a nested structure. arrowmodel supports neither: ``_build_field_map``
-    raises ``NotImplementedError`` for both (its ALIAS-03) before any column is consulted, so
+    raises ``NotImplementedError`` for both before any column is consulted, so
     the model is refused wholesale rather than matched against a different column.
 
-    This was previously treated as a case to *skip*, on the reasoning that a verdict about a
-    column the converter may never look at is worse than no verdict. That reasoning assumed a
-    converter that would go on to do something; it does not. Skipping bought no safety and
-    cost D-05: the ``NotImplementedError`` is raised inside ``ArrowModelConverter.__init__``,
-    which the ``iter_into`` implementations run from inside the generator body, so it surfaced
-    on the first ``next()`` as a bare third-party error naming neither Semolina nor a remedy.
+    This was previously treated as a case to *skip*, on the reasoning that a verdict about a column
+    the converter may never look at is worse than no verdict. That reasoning assumed a converter
+    that would go on to do something; it does not. Skipping bought no safety and moved the refusal
+    away from the call: the ``NotImplementedError`` is raised inside
+    ``ArrowModelConverter.__init__``, which the ``iter_into`` implementations run from inside the
+    generator body, so it surfaced on the first ``next()`` as a bare third-party error naming
+    neither Semolina nor a remedy.
 
     Args:
         field_info: The field's ``pydantic.fields.FieldInfo``.
@@ -321,13 +322,13 @@ def _annotation_accepts(annotation: object, runtime_type: type) -> bool | None:
     cases: :data:`typing.Any`, and the pairs in :data:`_SUBCLASSES_THAT_DO_NOT_FIT`. Several
     consequences fall out of that and are intended: ``bool`` into ``int`` passes, ``datetime``
     into ``date`` does not (it is listed), ``date`` into ``datetime`` does not,
-    ``decimal.Decimal`` into ``float`` does not — the last being the case Phase 47's whole
-    Decimal policy exists to protect — and ``int`` into ``float`` does not either, because
+    ``decimal.Decimal`` into ``float`` does not — the last being the case the whole Decimal
+    policy exists to protect — and ``int`` into ``float`` does not either, because
     Python has no nominal numeric tower and the fast path really does leave an ``int`` in a
     field declared ``float``.
 
-    Nullability is not consulted at all. Phase 47 measured the Arrow ``nullable`` flag as True
-    for every DuckDB field including ``COUNT``, so it carries no information; ``NoneType`` is
+    Nullability is not consulted at all. The Arrow ``nullable`` flag measures as True for
+    every DuckDB field including ``COUNT``, so it carries no information; ``NoneType`` is
     dropped from a union and never compared.
 
     Args:
@@ -389,7 +390,7 @@ def check_result_schema(
     plain string aliases only. An ``AliasChoices`` or ``AliasPath`` ``validation_alias``, or an
     ``alias_generator`` on ``model_config``, makes ``ArrowModelConverter.__init__`` raise
     ``NotImplementedError`` before any column is consulted — so there is nothing to compare a
-    schema against, and the refusal is reported here instead, where D-05 promises it. Both
+    schema against, and the refusal is reported here instead, at the call. Both
     halves run before ``description`` is read, because neither is a claim about a result: a
     model the converter will not build is wrong against every schema, including the ``None``
     of a cursor that has not executed. The generator case is the one that hides: pydantic
@@ -471,7 +472,7 @@ def check_result_schema(
 
     # The per-field half of the same rule, and hoisted above `description` for the same
     # reason. Collected rather than raised on the spot so a DTO with one refused alias and one
-    # mistyped field still costs the reader a single round trip (D-11).
+    # mistyped field still costs the reader a single round trip.
     mismatches: list[FieldMismatch] = [
         _unsupported_alias_mismatch(field_name, field_info)
         for field_name, field_info in model.model_fields.items()

@@ -587,7 +587,7 @@ class Query:
         Return the dialect of the engine :meth:`using` names, if one is registered.
 
         Looks in the synchronous registry, then the async one. Without :meth:`using` there is
-        nothing to look up: the ``default`` engine is deliberately not consulted (D7).
+        nothing to look up: the ``default`` engine is deliberately not consulted.
 
         Returns:
             The registered engine's own dialect instance, or None.

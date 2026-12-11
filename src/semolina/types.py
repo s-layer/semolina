@@ -2,8 +2,8 @@
 Public type aliases used in generated models and in hand-written ones.
 
 Currently one: :data:`JsonValue`, the annotation ``semolina codegen`` writes for a
-semi-structured column — a Snowflake ``VARIANT`` or a Databricks ``variant``. Phase 49's
-DTO side mirrors it against ``pydantic.JsonValue``, which Semolina core cannot simply
+semi-structured column — a Snowflake ``VARIANT`` or a Databricks ``variant``. The DTO side
+mirrors it against ``pydantic.JsonValue``, which Semolina core cannot simply
 re-export: core carries no pydantic dependency, and acquiring one to name a type would be a
 steep price for an alias.
 
