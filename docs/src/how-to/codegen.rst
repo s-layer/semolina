@@ -657,8 +657,9 @@ name through the file's own imports:
   ``semantic_format=``, and the class's ``description=``) are read as literal values or,
   for a string, as a constant by name. A list or set of synonyms reads the same as a
   tuple. An argument the reader can't evaluate, such as a function call, is named in a
-  warning and left out of the comparison. One of the wrong type, such as ``label=3`` or a
-  single string for ``synonyms=``, is drift: no warehouse can hold it.
+  warning and left out of the comparison, and so is a class ``description=`` that isn't a
+  string. A field argument of the wrong type, such as ``label=3`` or a single string for
+  ``synonyms=``, is drift: no warehouse can hold it.
 - An attribute you renamed reads the same column if its ``source=`` says so:
   ``sales_region = Dimension[str](source="region")`` answers for the warehouse's
   ``region``, and a ``Detail`` line names the attribute.
