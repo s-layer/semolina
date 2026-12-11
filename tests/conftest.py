@@ -179,20 +179,21 @@ def duckdb_pool() -> Generator[Any, None, None]:
     close_pool(engine._pool)
 
 
-@pytest.fixture
-def async_duckdb_engine() -> Generator[Any, None, None]:
+def _async_duckdb_engine(**pool: Any) -> Generator[Any, None, None]:
     """
-    In-memory DuckDB AsyncEngine with semantic_views extension and sales_view data.
+    Yield an in-memory DuckDB AsyncEngine seeded with ``sales_view``, closing it on teardown.
 
-    The async analog of ``duckdb_pool``: ``create_async_engine(DuckDBConfig(...))``
-    owns the async ADBC pool and attaches the ``_load_semantic_views`` connect
-    listener to the inner sync pool it wraps. A second, ``once=True`` ``connect``
-    listener seeds the test data once for the shared in-memory database.
+    ``create_async_engine(DuckDBConfig(...))`` owns the async ADBC pool and attaches the
+    ``_load_semantic_views`` connect listener to the inner sync pool it wraps. A second,
+    ``once=True`` ``connect`` listener seeds the test data once for the shared in-memory
+    database. Teardown is the synchronous ``close_pool`` on the inner pool rather than
+    ``await engine.dispose()``: the fixtures that use this are synchronous and cannot await.
 
-    Yields the **engine** (not the pool) because the async tests drive
-    ``aexecute``. Teardown is the inline synchronous ``close_pool`` on the inner
-    pool rather than ``await engine.dispose()``: this fixture is synchronous and
-    cannot await.
+    Args:
+        **pool: ``DuckDBConfig`` pool settings (``pool_size``, ``max_overflow``, ``timeout``).
+
+    Yields:
+        The engine (not the pool), because the async tests drive ``aexecute``.
     """
     pytest.importorskip("adbc_driver_duckdb")
     from adbc_poolhouse import DuckDBConfig, close_pool
@@ -200,11 +201,17 @@ def async_duckdb_engine() -> Generator[Any, None, None]:
 
     from semolina.config import create_async_engine
 
-    engine = create_async_engine(DuckDBConfig(database=":memory:", pool_size=1))
+    engine = create_async_engine(DuckDBConfig(database=":memory:", **pool))
     event.listen(engine._pool._pool, "connect", _setup_sales_data, once=True)
 
     yield engine
     close_pool(engine._pool._pool)
+
+
+@pytest.fixture
+def async_duckdb_engine() -> Generator[Any, None, None]:
+    """In-memory DuckDB AsyncEngine with sales_view data and a single connection."""
+    yield from _async_duckdb_engine(pool_size=1)
 
 
 @pytest.fixture
@@ -216,19 +223,7 @@ def async_duckdb_engine_two_slots() -> Generator[Any, None, None]:
     pool holds, and a checkout that has to wait gives up after 3 seconds rather than
     SQLAlchemy's default 30.
     """
-    pytest.importorskip("adbc_driver_duckdb")
-    from adbc_poolhouse import DuckDBConfig, close_pool
-    from sqlalchemy import event
-
-    from semolina.config import create_async_engine
-
-    engine = create_async_engine(
-        DuckDBConfig(database=":memory:", pool_size=1, max_overflow=1, timeout=3)
-    )
-    event.listen(engine._pool._pool, "connect", _setup_sales_data, once=True)
-
-    yield engine
-    close_pool(engine._pool._pool)
+    yield from _async_duckdb_engine(pool_size=1, max_overflow=1, timeout=3)
 
 
 @pytest.fixture
@@ -240,17 +235,23 @@ def async_duckdb_engine_default_pool() -> Generator[Any, None, None]:
     >=1.7.0). Every one of them is a clone of the same source and shares its
     in-memory database, which the ``once=True`` listener seeds on the first.
     """
-    pytest.importorskip("adbc_driver_duckdb")
-    from adbc_poolhouse import DuckDBConfig, close_pool
-    from sqlalchemy import event
+    yield from _async_duckdb_engine()
 
-    from semolina.config import create_async_engine
 
-    engine = create_async_engine(DuckDBConfig(database=":memory:"))
-    event.listen(engine._pool._pool, "connect", _setup_sales_data, once=True)
+@pytest.fixture
+def probe_engine() -> Generator[Any, None, None]:
+    """
+    Yield the type-fidelity probe's in-memory DuckDB engine, disposing it on teardown.
 
+    The probe runs live and in-process, so no test using this fixture may carry
+    ``pytest.mark.adbc_cassette``. It is never registered: the tests that use it execute
+    through the engine or its pool, not through a name.
+    """
+    from type_fidelity_probe import make_probe_engine
+
+    engine = make_probe_engine()
     yield engine
-    close_pool(engine._pool._pool)
+    engine.dispose()
 
 
 @pytest.fixture(scope="session")

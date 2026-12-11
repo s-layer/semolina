@@ -32,7 +32,6 @@ Test classes:
 
 from __future__ import annotations
 
-import importlib.util
 import warnings
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -40,7 +39,8 @@ from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel
-from type_fidelity_probe import TypeFidelityView, make_probe_engine
+from support import find_spec_without
+from type_fidelity_probe import TypeFidelityView
 
 from semolina.cursor import SemolinaCursor
 from semolina.exceptions import (
@@ -1058,23 +1058,6 @@ class TestStreamingIteration:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def probe_engine() -> Generator[Engine, None, None]:
-    """
-    Yield the probe's own in-memory DuckDB engine, closing its pool on teardown.
-
-    Restated from ``tests/unit/test_dto_duckdb.py`` rather than forked: same engine, same
-    register-free contract, same teardown. The dataframe methods make a claim about what
-    comes back from a real semantic-view result, and ``_make_adbc_cursor`` above selects
-    from a plain table.
-    """
-    from adbc_poolhouse import close_pool
-
-    engine = make_probe_engine()
-    yield engine
-    close_pool(engine._pool)
-
-
 def _probe_cursor(engine: Engine) -> SemolinaCursor:
     """
     Execute the region-by-decimal-metric query and return its open cursor.
@@ -1095,32 +1078,6 @@ def _probe_cursor(engine: Engine) -> SemolinaCursor:
         .dimensions(TypeFidelityView.region)
     )
     return engine.execute(query)
-
-
-def _find_spec_without(missing: str) -> Callable[..., Any]:
-    """
-    Build a ``find_spec`` replacement that reports exactly one package absent.
-
-    A blanket ``return_value=None`` would make the *pyarrow* guard fire first inside
-    ``fetch_df``, so a test written that way would assert the wrong error's message and still
-    pass. Same helper as ``tests/unit/test_dto.py``'s, restated so this module stays
-    self-contained.
-
-    Args:
-        missing: The importable name to report as absent.
-
-    Returns:
-        A drop-in for ``importlib.util.find_spec`` that defers to the real one for every other
-        name.
-    """
-    real = importlib.util.find_spec
-
-    def fake(name: str, package: str | None = None) -> Any:
-        if name == missing:
-            return None
-        return real(name, package)
-
-    return fake
 
 
 class TestFetchDf:
@@ -1253,7 +1210,7 @@ class TestMissingDependencyGuards:
         sc = SemolinaCursor(object(), object())
 
         with (
-            patch("importlib.util.find_spec", side_effect=_find_spec_without(missing)),
+            patch("importlib.util.find_spec", side_effect=find_spec_without(missing)),
             pytest.raises(SemolinaMissingDependencyError) as excinfo,
         ):
             getattr(sc, method_name)()
@@ -1296,7 +1253,7 @@ class TestMissingDependencyGuards:
         sc = SemolinaCursor(object(), object())
 
         with (
-            patch("importlib.util.find_spec", side_effect=_find_spec_without("pyarrow")),
+            patch("importlib.util.find_spec", side_effect=find_spec_without("pyarrow")),
             pytest.raises(SemolinaMissingDependencyError, match=r"pip install semolina\[pyarrow\]"),
         ):
             read(sc)
@@ -1313,7 +1270,7 @@ class TestMissingDependencyGuards:
         sc = SemolinaCursor(object(), object())
 
         with (
-            patch("importlib.util.find_spec", side_effect=_find_spec_without("pyarrow")),
+            patch("importlib.util.find_spec", side_effect=find_spec_without("pyarrow")),
             pytest.raises(SemolinaMissingDependencyError) as excinfo,
         ):
             sc.fetch_df()
@@ -1332,5 +1289,5 @@ class TestMissingDependencyGuards:
         inner = SimpleNamespace(fetch_polars=lambda: sentinel)
         sc = SemolinaCursor(inner, object())
 
-        with patch("importlib.util.find_spec", side_effect=_find_spec_without("pyarrow")):
+        with patch("importlib.util.find_spec", side_effect=find_spec_without("pyarrow")):
             assert sc.fetch_polars() is sentinel

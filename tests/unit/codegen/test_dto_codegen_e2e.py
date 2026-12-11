@@ -33,7 +33,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
     from types import ModuleType
 
     from semolina.engines.base import Engine
@@ -67,23 +66,6 @@ projection alone, so a query with all three is a legal input and must produce th
 as its unfiltered twin. ``US`` rather than the all-NULL ``CA`` group, so the round trip has a
 non-NULL decimal to assert on.
 """
-
-
-@pytest.fixture
-def probe_engine() -> Generator[Engine]:
-    """
-    Yield the type-fidelity probe's in-memory DuckDB engine, closing its pool on teardown.
-
-    Mirrors ``tests/unit/test_type_fidelity_duckdb.py``'s fixture of the same name. That
-    module owns the record/replay contract this fixture inherits: the probe runs live and
-    in-process, so no test using it may ever carry ``pytest.mark.adbc_cassette``.
-    """
-    from adbc_poolhouse import close_pool
-    from type_fidelity_probe import make_probe_engine
-
-    engine = make_probe_engine()
-    yield engine
-    close_pool(engine._pool)
 
 
 @pytest.fixture

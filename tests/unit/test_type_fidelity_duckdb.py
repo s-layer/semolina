@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from type_fidelity_probe import (
     PROBE_VIEW_NAME,
-    make_probe_engine,
     probe_sql_for,
     probe_value_type,
 )
@@ -62,21 +61,6 @@ a `list(o.region)` aggregate, described as `VARCHAR[]`, and the type map deliber
 no container type. Its positive twin, :func:`test_decimal_metric_agrees_by_value`, keeps the
 other half of the story committed.
 """
-
-
-@pytest.fixture
-def probe_engine() -> Generator[Engine, None, None]:
-    """
-    Yield the probe's own in-memory DuckDB engine, closing its pool on teardown.
-
-    Mirrors the register/unregister/close symmetry of ``tests/conftest.py``'s
-    ``duckdb_pool``, minus the registry step: the probe never resolves an engine by name.
-    """
-    from adbc_poolhouse import close_pool
-
-    engine = make_probe_engine()
-    yield engine
-    close_pool(engine._pool)
 
 
 @pytest.fixture

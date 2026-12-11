@@ -35,7 +35,6 @@ Test classes:
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import inspect
 import warnings
 from typing import TYPE_CHECKING, Any, cast
@@ -44,12 +43,13 @@ from unittest.mock import patch
 import pyarrow
 import pydantic
 import pytest
+from support import find_spec_without
 
 from semolina.acursor import AsyncSemolinaCursor
 from semolina.exceptions import SemolinaMissingDependencyError, SemolinaSchemaMismatchError
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable, Iterable
+    from collections.abc import AsyncGenerator, Iterable
 
 pytest.importorskip("arrowmodel")
 
@@ -287,32 +287,6 @@ def make_cursor(
     inner = FakeAsyncCursor(description, reader, table, fetch_error, log)
     conn = FakeAsyncConn(log)
     return AsyncSemolinaCursor(cursor=inner, conn=conn), inner
-
-
-def find_spec_without(missing: str) -> Callable[..., Any]:
-    """
-    Build a ``find_spec`` replacement that reports exactly one package absent.
-
-    A blanket ``return_value=None`` would make the *pyarrow* guard fire first, so a test
-    written that way would assert the wrong error's message and still pass. Restated from
-    ``tests/unit/test_dto.py`` rather than imported, following this suite's convention that
-    test modules stay self-contained.
-
-    Args:
-        missing: The importable name to report as absent.
-
-    Returns:
-        A drop-in for ``importlib.util.find_spec`` that defers to the real one for every other
-        name.
-    """
-    real = importlib.util.find_spec
-
-    def fake(name: str, package: str | None = None) -> Any:
-        if name == missing:
-            return None
-        return real(name, package)
-
-    return fake
 
 
 def stream_of(

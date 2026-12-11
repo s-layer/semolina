@@ -40,7 +40,7 @@ from semolina.codegen.dto_renderer import ProbedQuery, render_and_format_dtos
 from semolina.codegen.probe import ROUTE_EXECUTE_SCHEMA
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Sequence
     from pathlib import Path
 
     from semolina.engines.base import Engine
@@ -75,16 +75,6 @@ def generated_model() -> str:
         return render_and_format([engine.introspect(VIEW)])
     finally:
         engine.dispose()
-
-
-@pytest.fixture
-def probe_engine() -> Generator[Engine]:
-    """Yield the type-fidelity probe's in-memory DuckDB engine, disposing it on teardown."""
-    from type_fidelity_probe import make_probe_engine
-
-    engine = make_probe_engine()
-    yield engine
-    engine.dispose()
 
 
 def _edit(source: str, old: str, new: str) -> str:

@@ -26,6 +26,7 @@ from unittest.mock import patch
 
 import pytest
 from duckdb_extension import load_semantic_views
+from support import stderr_line
 from typer.testing import CliRunner
 
 from semolina.cli import app
@@ -131,24 +132,6 @@ def _invoke(database: Path, *args: str) -> Result:
         app,
         ["codegen-dto", *args, "--backend", "duckdb", "--database", str(database)],
     )
-
-
-def _diagnostics(result: Result) -> str:
-    """
-    Read stderr back as one unwrapped line.
-
-    Rich hard-wraps to the console width, so a phrase this repo's error messages state as a
-    sentence arrives with a newline somewhere inside it — and where, exactly, depends on how
-    long the interpolated dotted path was. Collapsing the whitespace lets a test assert what
-    the message *says* rather than how wide the terminal was when it said it.
-
-    Args:
-        result: The ``CliRunner`` result.
-
-    Returns:
-        Stderr with every run of whitespace collapsed to a single space.
-    """
-    return " ".join(result.stderr.split())
 
 
 def _class_defs(source: str) -> list[ast.ClassDef]:
@@ -266,7 +249,7 @@ class TestTheSuccessPath:
         result = _invoke(type_fidelity_file_backed_db, VALUE_BY_REGION)
 
         assert result.exit_code == 0, result.output
-        assert "ruff is not installed" in _diagnostics(result), result.stderr
+        assert "ruff is not installed" in stderr_line(result), result.stderr
         assert "ruff" not in result.stdout, result.stdout
         assert [node.name for node in _class_defs(result.stdout)] == ["ValueByRegion"]
 
@@ -288,7 +271,7 @@ class TestAPathThatDoesNotResolve:
         result = _invoke(type_fidelity_file_backed_db, "no_such_module_here.some_query")
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "no_such_module_here" in _diagnostics(result), result.stderr
+        assert "no_such_module_here" in stderr_line(result), result.stderr
         assert result.stdout == "", result.stdout
 
     @pytest.mark.usefixtures("data_fetch_guard")
@@ -305,7 +288,7 @@ class TestAPathThatDoesNotResolve:
         result = _invoke(type_fidelity_file_backed_db, NOT_A_QUERY)
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "resolved to a str, not a query" in _diagnostics(result), result.stderr
+        assert "resolved to a str, not a query" in stderr_line(result), result.stderr
         assert result.stdout == "", result.stdout
 
     @pytest.mark.usefixtures("data_fetch_guard")
@@ -329,8 +312,8 @@ class TestAPathThatDoesNotResolve:
         )
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "--name" in _diagnostics(result), result.stderr
-        assert "no_such_module_here" not in _diagnostics(result), result.stderr
+        assert "--name" in stderr_line(result), result.stderr
+        assert "no_such_module_here" not in stderr_line(result), result.stderr
 
 
 class TestAHostileNameNeverReachesTheGeneratedFile:
@@ -365,7 +348,7 @@ class TestAHostileNameNeverReachesTheGeneratedFile:
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == "", result.stdout
-        assert "--name" in _diagnostics(result), result.stderr
+        assert "--name" in stderr_line(result), result.stderr
 
     @pytest.mark.parametrize(
         "keyword_name",
@@ -385,7 +368,7 @@ class TestAHostileNameNeverReachesTheGeneratedFile:
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == "", result.stdout
-        assert "--name" in _diagnostics(result), result.stderr
+        assert "--name" in stderr_line(result), result.stderr
 
     @pytest.mark.parametrize(
         "shadowing_name",
@@ -416,7 +399,7 @@ class TestAHostileNameNeverReachesTheGeneratedFile:
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == "", result.stdout
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "--name" in diagnostics, result.stderr
         assert f"{shadowing_name!r}" in diagnostics, result.stderr
         assert "generated module imports" in diagnostics, result.stderr
@@ -484,7 +467,7 @@ class TestAFailureNeverBecomesADto:
         result = _invoke(type_fidelity_file_backed_db, VALUE_BY_REGION)
 
         assert result.exit_code == EXIT_PROBE_FAILED, result.output
-        assert "rejected by the planner" in _diagnostics(result), result.stderr
+        assert "rejected by the planner" in stderr_line(result), result.stderr
         assert result.stdout == "", result.stdout
 
     @pytest.mark.usefixtures("data_fetch_guard")
@@ -523,8 +506,8 @@ class TestAFailureNeverBecomesADto:
         result = _invoke(type_fidelity_file_backed_db, VALUE_BY_REGION)
 
         assert result.exit_code == EXIT_PROBE_FAILED, result.output
-        assert "matches no result column" in _diagnostics(result), result.stderr
-        assert "'locale'" in _diagnostics(result), result.stderr
+        assert "matches no result column" in stderr_line(result), result.stderr
+        assert "'locale'" in stderr_line(result), result.stderr
         assert result.stdout == "", result.stdout
 
     def test_a_view_name_the_dialect_cannot_quote_is_an_error_line(
@@ -547,7 +530,7 @@ class TestAFailureNeverBecomesADto:
         result = _invoke(type_fidelity_file_backed_db, VALUE_BY_REGION)
 
         assert result.exit_code == 1, result.output
-        assert "unbalanced quote" in _diagnostics(result), result.stderr
+        assert "unbalanced quote" in stderr_line(result), result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert result.stdout == "", result.stdout
 
@@ -571,7 +554,7 @@ class TestAModelFieldADtoCannotTakeIsTheCallersToFix:
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
         assert result.stdout == ""
-        assert "leading underscore" in _diagnostics(result)
+        assert "leading underscore" in stderr_line(result)
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_checking_exits_2(self, type_fidelity_file_backed_db: Path, tmp_path: Path) -> None:
@@ -587,7 +570,7 @@ class TestAModelFieldADtoCannotTakeIsTheCallersToFix:
         )
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "leading underscore" in _diagnostics(result)
+        assert "leading underscore" in stderr_line(result)
 
 
 class TestGeneratedSourceIsCheckedBeforeItIsWritten:
@@ -620,7 +603,7 @@ class TestGeneratedSourceIsCheckedBeforeItIsWritten:
         result = _invoke(type_fidelity_file_backed_db, VALUE_BY_REGION, "--output", str(target))
 
         assert result.exit_code == 1, result.output
-        assert "does not parse" in _diagnostics(result), result.stderr
+        assert "does not parse" in stderr_line(result), result.stderr
         assert not target.exists()
         assert result.stdout == "", result.stdout
 
@@ -654,7 +637,7 @@ class TestGeneratedSourceIsCheckedBeforeItIsWritten:
         result = _invoke(type_fidelity_file_backed_db, VALUE_BY_REGION, "--output", str(target))
 
         assert result.exit_code == 1, result.output
-        assert "Failed to parse dtos" in _diagnostics(result), result.stderr
+        assert "Failed to parse dtos" in stderr_line(result), result.stderr
         assert not target.exists()
         assert result.stdout == "", result.stdout
 
@@ -699,7 +682,7 @@ class TestADriverThatCannotConnect:
         assert result.exception is None or isinstance(result.exception, SystemExit), (
             f"a raw {type(result.exception).__name__} escaped the command"
         )
-        assert "could not connect" in _diagnostics(result).lower(), result.stderr
+        assert "could not connect" in stderr_line(result).lower(), result.stderr
         assert result.stdout == "", result.stdout
 
 
@@ -717,7 +700,7 @@ def test_a_connection_failure_says_could_not_connect_once(command: str, tmp_path
     result = runner.invoke(app, [command, query, "--backend", "duckdb", "--database", str(missing)])
 
     assert result.exit_code == EXIT_CONNECTION_ERROR, result.output
-    assert _diagnostics(result).lower().count("could not connect") == 1, _diagnostics(result)
+    assert stderr_line(result).lower().count("could not connect") == 1, stderr_line(result)
 
 
 class TestTheSiblingCommandAgreesOnConnectionFailure:
@@ -743,7 +726,7 @@ class TestTheSiblingCommandAgreesOnConnectionFailure:
         assert result.exception is None or isinstance(result.exception, SystemExit), (
             f"a raw {type(result.exception).__name__} escaped the command"
         )
-        assert "could not connect" in _diagnostics(result).lower(), result.stderr
+        assert "could not connect" in stderr_line(result).lower(), result.stderr
 
 
 PROBE_VIEW = "type_fidelity_view"
@@ -895,7 +878,7 @@ class TestGeneratingFromAViewAndFieldList:
         )
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "cannot be a field name" in _diagnostics(result), result.stderr
+        assert "cannot be a field name" in stderr_line(result), result.stderr
         assert result.stdout == "", result.stdout
 
     @pytest.mark.usefixtures("data_fetch_guard")
@@ -920,7 +903,7 @@ class TestGeneratingFromAViewAndFieldList:
         )
 
         assert result.exit_code == EXIT_PROBE_FAILED, result.output
-        assert "total_order_value" in _diagnostics(result), result.stderr
+        assert "total_order_value" in stderr_line(result), result.stderr
         assert result.stdout == "", result.stdout
 
     def test_query_paths_and_view_cannot_be_combined(
@@ -935,7 +918,7 @@ class TestGeneratingFromAViewAndFieldList:
         result = _invoke(type_fidelity_file_backed_db, VALUE_BY_REGION, *VIEW_ARGS)
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "cannot be combined" in _diagnostics(result), result.stderr
+        assert "cannot be combined" in stderr_line(result), result.stderr
         assert result.stdout == "", result.stdout
 
     def test_field_options_without_a_view_are_refused(
@@ -945,7 +928,7 @@ class TestGeneratingFromAViewAndFieldList:
         result = _invoke(type_fidelity_file_backed_db, "--metrics", "total_order_value")
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "need --view" in _diagnostics(result), result.stderr
+        assert "need --view" in stderr_line(result), result.stderr
 
 
 class TestWritingToAFile:
@@ -974,7 +957,7 @@ class TestWritingToAFile:
         assert result.exit_code == 0, result.output
         assert result.stdout == "", result.stdout
         assert [node.name for node in _class_defs(target.read_text())] == ["ValueByRegion"]
-        assert "Wrote:" in _diagnostics(result), result.stderr
+        assert "Wrote:" in stderr_line(result), result.stderr
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_regenerating_replaces_the_file(
@@ -1093,7 +1076,7 @@ class TestWritingToAFile:
         assert result.exit_code == 1, result.output
         assert target.read_text() == "# committed\n"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["dtos.py"]
-        assert "disk full" in _diagnostics(result), result.stderr
+        assert "disk full" in stderr_line(result), result.stderr
 
     def test_a_directory_that_does_not_exist_exits_2_before_connecting(
         self, tmp_path: Path
@@ -1124,7 +1107,7 @@ class TestWritingToAFile:
         )
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "does not exist" in _diagnostics(result), result.stderr
+        assert "does not exist" in stderr_line(result), result.stderr
 
 
 def _write_config(tmp_path: Path, database: Path, body: str) -> Path:
@@ -1286,7 +1269,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto"])
 
         assert result.exit_code == 0, result.output
-        assert "DUCKDB_DATABASE" in _diagnostics(result), result.stderr
+        assert "DUCKDB_DATABASE" in stderr_line(result), result.stderr
         # Rich hard-wraps a long path mid-token, so the paths are matched with every
         # whitespace character removed rather than collapsed.
         unwrapped = "".join(result.stderr.split())
@@ -1309,7 +1292,7 @@ class TestGeneratingWhatTheProjectDeclares:
 
         result = runner.invoke(app, ["codegen-dto", "--backend", "snowflake"])
 
-        assert "DUCKDB_DATABASE (" not in _diagnostics(result), result.stderr
+        assert "DUCKDB_DATABASE (" not in stderr_line(result), result.stderr
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_no_announcement_when_nothing_overrides_the_config(
@@ -1330,7 +1313,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto"])
 
         assert result.exit_code == 0, result.output
-        assert "DUCKDB_DATABASE" not in _diagnostics(result), result.stderr
+        assert "DUCKDB_DATABASE" not in stderr_line(result), result.stderr
 
     @pytest.mark.parametrize("spelling", ["relative", "dotted"])
     @pytest.mark.usefixtures("data_fetch_guard")
@@ -1365,7 +1348,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto"])
 
         assert result.exit_code == 0, result.output
-        assert "DUCKDB_DATABASE (" not in _diagnostics(result), result.stderr
+        assert "DUCKDB_DATABASE (" not in stderr_line(result), result.stderr
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_two_entries_generating_the_same_class_name_are_refused(
@@ -1397,7 +1380,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto"])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "one file cannot carry two" in _diagnostics(result), result.stderr
+        assert "one file cannot carry two" in stderr_line(result), result.stderr
         assert not (tmp_path / "dtos.py").exists()
 
     def test_a_malformed_section_exits_2_naming_the_key(
@@ -1416,7 +1399,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto"])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "'metric'" in _diagnostics(result), result.stderr
+        assert "'metric'" in stderr_line(result), result.stderr
 
     def test_a_config_path_that_does_not_exist_exits_2(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1432,7 +1415,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto", "--config", "no-such-file.toml"])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "does not exist" in _diagnostics(result), result.stderr
+        assert "does not exist" in stderr_line(result), result.stderr
 
     def test_a_config_path_without_the_section_exits_2(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1451,8 +1434,8 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto", "--config", str(config)])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "carries no" in _diagnostics(result), result.stderr
-        assert "[tool.semolina.dto]" in _diagnostics(result), result.stderr
+        assert "carries no" in stderr_line(result), result.stderr
+        assert "[tool.semolina.dto]" in stderr_line(result), result.stderr
         assert "Traceback" not in result.stderr
 
     def test_a_project_declaring_nothing_names_all_three_routes(
@@ -1470,7 +1453,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto"])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "Nothing to generate" in diagnostics, result.stderr
         assert "--view" in diagnostics, result.stderr
         assert "[tool.semolina.dto]" in diagnostics, result.stderr
@@ -1493,7 +1476,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto"])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "No backend" in _diagnostics(result), result.stderr
+        assert "No backend" in stderr_line(result), result.stderr
 
     def test_a_config_run_cannot_be_combined_with_a_query_path(
         self, type_fidelity_file_backed_db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1515,7 +1498,7 @@ class TestGeneratingWhatTheProjectDeclares:
         result = runner.invoke(app, ["codegen-dto", COUNTS_BY_REGION, "--config", str(config)])
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "cannot be combined" in _diagnostics(result), result.stderr
+        assert "cannot be combined" in stderr_line(result), result.stderr
 
 
 class TestTheSectionNameSurvivesRichMarkup:
@@ -1593,7 +1576,7 @@ class TestCheckingACommittedFile:
         )
 
         assert check.exit_code == 0, check.output
-        assert "match" in _diagnostics(check), check.stderr
+        assert "match" in stderr_line(check), check.stderr
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_a_check_writes_nothing_to_stdout_and_does_not_touch_the_file(
@@ -1641,7 +1624,7 @@ class TestCheckingACommittedFile:
         )
 
         assert result.exit_code == 5, result.output
-        assert "drift" in _diagnostics(result), result.stderr
+        assert "drift" in stderr_line(result), result.stderr
         assert result.stdout == "", result.stdout
 
     @pytest.mark.usefixtures("data_fetch_guard")
@@ -1670,7 +1653,7 @@ class TestCheckingACommittedFile:
         )
 
         assert result.exit_code == 5, result.output
-        assert "alias differs" in _diagnostics(result), result.stderr
+        assert "alias differs" in stderr_line(result), result.stderr
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_a_missing_class_is_reported_by_name(
@@ -1697,7 +1680,7 @@ class TestCheckingACommittedFile:
         )
 
         assert result.exit_code == 5, result.output
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "ValueByRegion" in diagnostics, result.stderr
         assert "Renamed" in diagnostics, result.stderr
 
@@ -1721,7 +1704,7 @@ class TestCheckingACommittedFile:
         )
 
         assert result.exit_code == 0, result.output
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "ValueByRegion" in diagnostics, result.stderr
         assert "Renamed" in diagnostics, result.stderr
         assert "Extra:" not in diagnostics, result.stderr
@@ -1745,7 +1728,7 @@ class TestCheckingACommittedFile:
             type_fidelity_file_backed_db, VALUE_BY_REGION, "--output", str(target), "--check"
         )
 
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "checking First" in diagnostics, result.stderr
         assert "checking Second" not in diagnostics, result.stderr
         assert "Second" in diagnostics, result.stderr
@@ -1768,7 +1751,7 @@ class TestCheckingACommittedFile:
         )
 
         assert result.exit_code == 0, result.output
-        diagnostics = _diagnostics(result)
+        diagnostics = stderr_line(result)
         assert "Warning:" in diagnostics, result.stderr
         assert "hand_added" in diagnostics, result.stderr
 
@@ -1803,7 +1786,7 @@ class TestCheckingACommittedFile:
         result = runner.invoke(app, ["codegen-dto", "--check"])
 
         assert result.exit_code == 5, result.output
-        assert "CountsByRegion" in _diagnostics(result), result.stderr
+        assert "CountsByRegion" in stderr_line(result), result.stderr
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_the_config_declared_output_is_what_gets_checked(
@@ -1841,7 +1824,7 @@ class TestCheckingACommittedFile:
         result = _invoke(type_fidelity_file_backed_db, VALUE_BY_REGION, "--check")
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "--output" in _diagnostics(result), result.stderr
+        assert "--output" in stderr_line(result), result.stderr
 
     def test_check_against_a_file_that_does_not_exist_exits_2(
         self, type_fidelity_file_backed_db: Path, tmp_path: Path
@@ -1861,7 +1844,7 @@ class TestCheckingACommittedFile:
         )
 
         assert result.exit_code == EXIT_INVALID_BACKEND, result.output
-        assert "no such file" in _diagnostics(result), result.stderr
+        assert "no such file" in stderr_line(result), result.stderr
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_an_unparseable_committed_file_exits_1(
@@ -1880,7 +1863,7 @@ class TestCheckingACommittedFile:
         )
 
         assert result.exit_code == 1, result.output
-        assert "Cannot parse" in _diagnostics(result), result.stderr
+        assert "Cannot parse" in stderr_line(result), result.stderr
 
     @pytest.mark.usefixtures("data_fetch_guard")
     def test_a_field_the_check_cannot_bind_exits_6(
@@ -1904,7 +1887,7 @@ class TestCheckingACommittedFile:
             )
 
         assert result.exit_code == EXIT_PROBE_FAILED, result.output
-        assert "binds to no result column" in _diagnostics(result), result.stderr
+        assert "binds to no result column" in stderr_line(result), result.stderr
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert target.read_text() == before
 

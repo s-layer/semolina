@@ -43,7 +43,6 @@ from __future__ import annotations
 import datetime  # noqa: TC003
 import decimal
 import importlib
-import importlib.util
 import types
 from typing import TYPE_CHECKING, Any, Union
 from unittest.mock import patch
@@ -51,6 +50,7 @@ from unittest.mock import patch
 import pyarrow
 import pydantic
 import pytest
+from support import find_spec_without
 
 from semolina.cursor import SemolinaCursor
 from semolina.dto import check_result_schema
@@ -251,30 +251,6 @@ def make_cursor(
     inner = FakeCursor(description, reader, fetch_error)
     conn = types.SimpleNamespace(close=lambda: None)
     return SemolinaCursor(cursor=inner, conn=conn), inner
-
-
-def find_spec_without(missing: str) -> Callable[..., Any]:
-    """
-    Build a ``find_spec`` replacement that reports exactly one package absent.
-
-    A blanket ``return_value=None`` would make the *pyarrow* guard fire first, so a test
-    written that way would assert the wrong error's message and still pass.
-
-    Args:
-        missing: The importable name to report as absent.
-
-    Returns:
-        A drop-in for ``importlib.util.find_spec`` that defers to the real one for every other
-        name.
-    """
-    real = importlib.util.find_spec
-
-    def fake(name: str, package: str | None = None) -> Any:
-        if name == missing:
-            return None
-        return real(name, package)
-
-    return fake
 
 
 class SalesDTO(pydantic.BaseModel):

@@ -40,6 +40,7 @@ from typing import Any
 
 import pytest
 from orders import expected_by_grain
+from support import norm_number
 
 from semolina import Dimension, Metric, SemanticView
 from semolina.fields import GRAINS, NullsOrdering
@@ -65,26 +66,9 @@ class Sales(SemanticView, view="sales_view"):
     is_online = Dimension()
 
 
-def _norm(value: Any) -> Any:
-    """
-    Normalize a numeric cell so it compares across backends.
-
-    Snowflake returns ``Decimal`` where Databricks returns ``int``/``float``.
-    Integral values collapse to ``int`` so both backends match; non-integral
-    values collapse to ``float`` (never truncated). Non-numerics pass through.
-    """
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, Decimal):
-        return int(value) if value == value.to_integral_value() else float(value)
-    if isinstance(value, float):
-        return int(value) if value.is_integer() else value
-    return value
-
-
 def _rows(raw: Any) -> list[tuple[Any, ...]]:
     """Normalize an iterable of row tuples for backend-agnostic comparison."""
-    return [tuple(_norm(v) for v in row) for row in raw]
+    return [tuple(norm_number(v) for v in row) for row in raw]
 
 
 def test_single_metric(backend_engine: Any) -> None:  # noqa: ARG001
@@ -207,7 +191,7 @@ def test_streaming_iteration(backend_engine: Any) -> None:  # noqa: ARG001
         result: dict[str, Any] = {}
         for row in cursor:
             assert set(row.keys()) == {"revenue", "country"}
-            result[row.country] = _norm(row.revenue)
+            result[row.country] = norm_number(row.revenue)
     finally:
         cursor.close()
     assert result == {"CA": 2800, "MX": 1500, "US": 1500}

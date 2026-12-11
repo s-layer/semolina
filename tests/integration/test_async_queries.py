@@ -28,10 +28,10 @@ parametrized fixture.
 
 from __future__ import annotations
 
-from decimal import Decimal
 from typing import Any
 
 import pytest
+from support import norm_number
 
 from semolina import Dimension, Metric, SemanticView
 
@@ -53,26 +53,9 @@ class Sales(SemanticView, view="sales_view"):
     region = Dimension()
 
 
-def _norm(value: Any) -> Any:
-    """
-    Normalize a numeric cell so it compares across backends.
-
-    Mirrors ``test_queries._norm``: Snowflake returns ``Decimal`` where
-    Databricks returns ``int``/``float``, so integral values collapse to ``int``
-    and non-integral ones to ``float`` (never truncated).
-    """
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, Decimal):
-        return int(value) if value == value.to_integral_value() else float(value)
-    if isinstance(value, float):
-        return int(value) if value.is_integer() else value
-    return value
-
-
 def _rows(raw: Any) -> list[tuple[Any, ...]]:
     """Normalize an iterable of row tuples for backend-agnostic comparison."""
-    return [tuple(_norm(v) for v in row) for row in raw]
+    return [tuple(norm_number(v) for v in row) for row in raw]
 
 
 def _single_metric_query() -> Any:
@@ -95,7 +78,7 @@ async def _revenue_by_country(cursor: Any) -> dict[str, Any]:
     result: dict[str, Any] = {}
     async for row in cursor:
         assert set(row.keys()) == {"revenue", "country"}
-        result[row.country] = _norm(row.revenue)
+        result[row.country] = norm_number(row.revenue)
     return result
 
 

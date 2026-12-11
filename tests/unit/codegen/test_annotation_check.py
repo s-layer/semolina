@@ -58,21 +58,6 @@ DECIMAL_METRIC = "total_order_value"
 
 
 @pytest.fixture
-def probe_engine() -> Generator[Engine]:
-    """
-    Yield the type-fidelity probe's in-memory DuckDB engine, disposing it on teardown.
-
-    Mirrors the fixture of the same name in ``tests/unit/test_type_fidelity_duckdb.py``,
-    which owns the record/replay contract this module inherits.
-    """
-    from type_fidelity_probe import make_probe_engine
-
-    engine = make_probe_engine()
-    yield engine
-    engine.dispose()
-
-
-@pytest.fixture
 def sales_engine(duckdb_file_backed_db: Path) -> Generator[Engine]:
     """
     Yield an engine on the file-backed ``sales_view``, which carries facts AND metrics.
