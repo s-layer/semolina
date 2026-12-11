@@ -2,6 +2,8 @@
 #    uv pip compile requirements.in -o requirements.txt
 annotated-doc==0.0.4
     # via typer
+annotated-types==0.8.0
+    # via pydantic
 certifi==2024.2.2
     # via requests
 cfgv==3.4.0
@@ -30,8 +32,12 @@ numpy==1.26.4
     # via jafgen
 platformdirs==4.2.0
     # via virtualenv
-pre-commit==4.6.0
+pre-commit==4.7.0
     # via -r dbt-jaffle-shop/requirements.in
+pydantic==2.14.4
+    # via typer
+pydantic-core==2.50.5
+    # via pydantic
 pygments==2.17.2
     # via rich
 python-dateutil==2.9.0.post0
@@ -48,8 +54,15 @@ shellingham==1.5.4
     # via typer
 six==1.16.0
     # via python-dateutil
-typer==0.26.8
+typer==0.29.3
     # via jafgen
+typing-extensions==4.16.0
+    # via
+    #   pydantic
+    #   pydantic-core
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via pydantic
 urllib3==2.2.1
     # via requests
 virtualenv==20.25.1
