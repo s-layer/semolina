@@ -6,6 +6,31 @@ Changelog
 What changed in each Semolina release. The full history of earlier releases is on the
 `GitHub releases page <https://github.com/s-layer/semolina/releases>`_.
 
+0.10.1 (2026-12-11)
+-------------------
+
+**s-layer-semantic-formats 0.3.** Semolina now accepts ``s-layer-semantic-formats`` 0.3,
+so it installs beside dbt-s-layer 1.0.0, which needs 0.3. Semolina 0.10.0 caps it below
+0.3, so the two can't share an environment. 0.3 adds reading and writing Apache Ossie
+files and changes nothing Semolina uses, so 0.2 still works too.
+
+**Higher minimum versions for three extras.** A CI job now runs the test suite on the
+lowest version of each dependency that Semolina allows, and it found three floors set too
+low:
+
+- ``semolina[pandas]`` needs ``pandas`` 2.2.2 or later. Earlier releases fail to import
+  beside ``numpy`` 2 with "numpy.dtype size changed".
+- ``semolina[polars]`` needs ``polars`` 1.3.0 or later. Under 1.2,
+  :py:meth:`~semolina.cursor.SemolinaCursor.fetch_polars` fails with "unsupported type
+  'ArrowArrayStreamHandle'".
+- ``semolina[cli]`` needs ``typer`` 0.20.1 or later. Earlier releases break against
+  ``click`` 8.2, which they don't cap.
+
+If your environment pins one of these below the new floor, upgrade it along with
+Semolina.
+
+**Python 3.15.** CI now runs the test suite on Python 3.15 as well as 3.11 to 3.14.
+
 0.10.0 (2026-11-20)
 -------------------
 
