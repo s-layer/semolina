@@ -13,7 +13,7 @@ dependencies = [
     # (apache/arrow-adbc#4915). `SemolinaCursor.fetch_polars()` hands back the driver's own
     # result, so this floor is what keeps the `[polars]` extra uncapped.
     "adbc-poolhouse>=1.8.1",
-    "s-layer-semantic-formats>=0.2.0,<0.3",
+    "s-layer-semantic-formats>=0.2.0,<0.4",
 ]
 
 [project.scripts]
