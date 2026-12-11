@@ -906,7 +906,11 @@ def measure_duckdb() -> DuckDBMeasurement:
                             f"but DESCRIBE SELECT reports {raw_types[field_name]!r}"
                         )
                         raise RuntimeError(msg)
-                    mapped = introspected.data_type or ""
+                    mapped = (
+                        introspected.data_type
+                        if introspected.data_type is not None
+                        else f"{TODO_PREFIX}{introspected.raw_type}"
+                    )
                     value_type = value_types[field_name]
                     rows.append(
                         FidelityRow(

@@ -111,8 +111,8 @@ _UNMAPPED_ANNOTATION = "Any"
 """
 The annotation for a type neither map resolves.
 
-Matches the renderer's own rule: ``IntrospectedField.data_type`` of ``None`` or ``TODO: X``
-renders as ``Any``, and :func:`~semolina.codegen.arrow_map.arrow_type_to_python` returning
+Matches the renderer's own rule: ``IntrospectedField.data_type`` of ``None`` renders as
+``Any``, and :func:`~semolina.codegen.arrow_map.arrow_type_to_python` returning
 ``None`` means the same thing from the Arrow side.
 """
 
@@ -481,7 +481,7 @@ def _metadata_annotation(field: IntrospectedField) -> str:
     Returns:
         The mapped annotation, or ``'Any'`` for an unmapped type, matching the renderer.
     """
-    if field.data_type is None or field.data_type.startswith("TODO:"):
+    if field.data_type is None:
         return _UNMAPPED_ANNOTATION
     return field.data_type
 

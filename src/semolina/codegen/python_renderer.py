@@ -367,23 +367,18 @@ def _build_model_context(view: IntrospectedView) -> _ModelContext:
         # warehouse type descriptors) so the comment can never span multiple physical
         # lines and break the generated code.
         type_comment = ""
-        if f.data_type is not None and f.data_type.startswith("TODO:"):
-            type_comment = " ".join(f.data_type.split())
-        # D-03: a mapped type loses the TODO channel, so the warehouse's own spelling is
-        # preserved here for any annotation that does not name it.
-        elif (
-            f.data_type is not None
-            and f.raw_type is not None
-            and _annotation_hides_raw_type(f.data_type, f.raw_type)
-        ):
-            type_comment = " ".join(f.raw_type.split())
-
-        # Map IntrospectedField.data_type to Python type string for Generic subscript.
-        # None data_type (unmapped warehouse type) → "Any" so generated code is valid.
-        if f.data_type is None or f.data_type.startswith("TODO:"):
+        if f.data_type is None:
+            # An unmapped warehouse type is annotated Any so the generated code is valid,
+            # and its own spelling goes in a TODO comment for the reader to replace.
             data_type_str = _TYPING_ANY
+            if f.raw_type is not None:
+                type_comment = " ".join(f"TODO: {f.raw_type}".split())
         else:
             data_type_str = f.data_type
+            # A mapped annotation that does not name the warehouse type keeps the
+            # warehouse's own spelling as a comment.
+            if f.raw_type is not None and _annotation_hides_raw_type(f.data_type, f.raw_type):
+                type_comment = " ".join(f.raw_type.split())
 
         field_class = _field_class_for(f.field_type)
         if field_class == "Metric":

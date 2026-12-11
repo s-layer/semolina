@@ -8,8 +8,7 @@ must produce the same annotation for the same logical column.
 
 Types without clean Python equivalents (interval, struct, map, list, union) return None,
 which signals the caller to emit a TODO comment instead — the same contract the three SQL
-mappers use, so a caller can build its own ``TODO: {dtype}`` string exactly as the three
-engines already do.
+mappers use, whose None the engines pass on as ``IntrospectedField.data_type``.
 
 Classification is by ``pyarrow.types.is_*`` predicate, never by matching ``str(dtype)``. An
 Arrow type is parameterized, so it has no stable name to look up: the string forms are

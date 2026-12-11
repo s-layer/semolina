@@ -96,7 +96,9 @@ TODO_VIEW = IntrospectedView(
     view_name="my_schema.geo",
     class_name="Geo",
     fields=[
-        IntrospectedField(name="location", field_type="dimension", data_type="TODO: GEOGRAPHY"),
+        IntrospectedField(
+            name="location", field_type="dimension", data_type=None, raw_type="GEOGRAPHY"
+        ),
     ],
 )
 

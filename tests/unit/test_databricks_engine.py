@@ -258,13 +258,14 @@ class TestDatabricksEngineIntrospect:
         types = {f.name: f.data_type for f in view.fields}
         assert types == {"country": "str", "region": "str", "revenue": "int", "cost": "int"}
 
-    def test_unmapped_type_becomes_todo(self) -> None:
-        """A type with no clean Python equivalent yields a TODO placeholder."""
+    def test_unmapped_type_has_no_annotation(self) -> None:
+        """A type with no clean Python equivalent has no annotation, only its raw type."""
         payload = json.dumps({"columns": [{"name": "geo", "type": {"name": "geography"}}]})
         engine = _make_databricks_engine()
         view = self._introspect(engine, payload)
 
-        assert view.fields[0].data_type == "TODO: geography"
+        assert view.fields[0].data_type is None
+        assert view.fields[0].raw_type == "geography"
 
     def test_reads_s_layer_column_tags_into_semantic_format(self) -> None:
         """``S_LAYER_KIND`` and ``S_LAYER_SPEC`` column tags make the block."""

@@ -144,7 +144,6 @@ def _introspect_databricks(cursor: Any, view_name: str, *, described: str) -> In
         type_obj: Any = col.get("type") or {}
         py_type = databricks_type_to_python(type_obj if isinstance(type_obj, dict) else {})
         raw_type_name = type_obj.get("name") if isinstance(type_obj, dict) else str(type_obj)
-        data_type = py_type if py_type is not None else f"TODO: {raw_type_name}"
         description = str(col.get("comment") or "")
         metadata: Any = col.get("metadata") or {}
         label = metadata.get("display_name") if isinstance(metadata, dict) else None
@@ -161,7 +160,7 @@ def _introspect_databricks(cursor: Any, view_name: str, *, described: str) -> In
             IntrospectedField(
                 name=python_name,
                 field_type=field_type,
-                data_type=data_type,
+                data_type=py_type,
                 description=description,
                 raw_type=raw_type_name,
                 source_name=source_name,
@@ -271,8 +270,9 @@ class DatabricksEngine(Engine):
         the payload's ``columns`` array becomes one field: columns flagged
         ``is_measure`` map to ``metric``, all others to ``dimension`` (Databricks
         metric views expose only dimensions and measures). The ``type.name`` is
-        mapped to a Python annotation string; types without a clean mapping
-        produce a ``"TODO: ..."`` placeholder so generated code stays valid.
+        mapped to a Python annotation string; a type without a clean mapping
+        leaves ``data_type`` as None, and codegen annotates it ``Any`` with a
+        ``# TODO:`` comment naming ``raw_type``.
 
         A column's ``semantic_format`` comes from its ``S_LAYER_KIND`` and ``S_LAYER_SPEC``
         column tags when it has them, and otherwise from the native ``format`` in its

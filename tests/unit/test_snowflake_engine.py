@@ -238,8 +238,8 @@ class TestSnowflakeEngineIntrospect:
 
         assert result.fields[0].data_type == "decimal.Decimal"
 
-    def test_introspect_geography_produces_todo(self) -> None:
-        """Should produce data_type starting with 'TODO:' for GEOGRAPHY type."""
+    def test_introspect_geography_is_unmapped(self) -> None:
+        """A GEOGRAPHY column has no annotation and keeps its raw type for the TODO comment."""
         cursor = _show_columns_cursor(
             [("location", "DIMENSION", json.dumps({"type": "GEOGRAPHY"}), "")]
         )
@@ -247,8 +247,8 @@ class TestSnowflakeEngineIntrospect:
         with _patch_connect(engine, cursor):
             result = engine.introspect("geo_view")
 
-        assert result.fields[0].data_type is not None
-        assert result.fields[0].data_type.startswith("TODO:")
+        assert result.fields[0].data_type is None
+        assert result.fields[0].raw_type == '{"type": "GEOGRAPHY"}'
 
     def test_introspect_populates_description_from_comment(self) -> None:
         """Should populate field description from 'comment' column when present."""

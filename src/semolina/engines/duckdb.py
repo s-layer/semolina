@@ -388,11 +388,7 @@ def _introspect_duckdb(cursor: Any, view_name: str, *, described: str) -> Intros
         field_name = _unquote_identifier(described_name)
         columns.append(field_name)
         sql_type = type_map.get(field_name)
-        if sql_type:
-            py_type = duckdb_type_to_python(sql_type)
-            data_type = py_type if py_type is not None else f"TODO: {sql_type}"
-        else:
-            data_type = None
+        data_type = duckdb_type_to_python(sql_type) if sql_type else None
 
         description = props.get("comment", "")
         field_type = cast("Literal['metric', 'dimension', 'fact']", props["kind"])

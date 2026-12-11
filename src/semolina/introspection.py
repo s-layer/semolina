@@ -33,8 +33,9 @@ class IntrospectedField:
             :func:`~semolina.codegen.introspector.python_field_names`.
         field_type: Semantic role of the field: 'metric', 'dimension', or 'fact'.
         data_type: Python annotation string (e.g., 'int', 'str', 'datetime.date'),
-            or None if the SQL type has no clean Python equivalent (triggers a
-            TODO comment in the generated output).
+            or None if the SQL type has no clean Python equivalent. Codegen renders
+            None as ``Any``, with a ``# TODO: <raw_type>`` comment when ``raw_type``
+            is set.
         description: Human-readable description of the field. Defaults to empty
             string if the warehouse provides no description metadata.
         source_name: Original warehouse column name when ``name`` does not lead back

@@ -94,7 +94,8 @@ def test_an_unmapped_type_still_disagrees_by_value(probe_engine: Engine, probe_c
     by_name = {field.name: field for field in view.fields}
 
     # Metadata half: the type map has no VARCHAR[] entry, so codegen emits a TODO annotation.
-    assert by_name[UNMAPPED_PROBE_FIELD].data_type == "TODO: VARCHAR[]"
+    assert by_name[UNMAPPED_PROBE_FIELD].data_type is None
+    assert by_name[UNMAPPED_PROBE_FIELD].raw_type == "VARCHAR[]"
 
     # Result half: the warehouse resolves list(VARCHAR) to an Arrow list of strings.
     sql, params = probe_sql_for(UNMAPPED_PROBE_FIELD)
