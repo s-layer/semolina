@@ -2296,14 +2296,14 @@ wheels = [
 
 [[package]]
 name = "s-layer-semantic-formats"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a9/e4/2aeb547f5c98033334555cf05ef36612a9fa34d8e394099f548bf4e1545d/s_layer_semantic_formats-0.2.0.tar.gz", hash = "sha256:663368d1b94f6b53e851e7d869be9ff4224c92459c27b4c3920c7dd5afc27e2a", size = 20318, upload-time = "2026-10-27T08:34:05.195Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/09/54/39131896e03e6567f2010761422074d323fa834ba9d8f33a37795183cc09/s_layer_semantic_formats-0.3.0.tar.gz", hash = "sha256:1e24d38bdb1fa0bccec6976c08b3663a2cd73dea47d4f027c480a9af18a0a766", size = 23856, upload-time = "2026-12-07T20:20:14.219Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9c/ad/dd726b0ccc7030e8a7ea8b8161e0cb8d5cbd053f5e13be98c66ae1a9f38e/s_layer_semantic_formats-0.2.0-py3-none-any.whl", hash = "sha256:ca546e99300d587dce9c00f64d226f7a4d0eaa92f8c7792dd4eaf48d61b44ebc", size = 23077, upload-time = "2026-10-27T08:34:04.069Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/e5/9646cd436e89a964993896124683068e400444f78b54684fee60cfdaec6e/s_layer_semantic_formats-0.3.0-py3-none-any.whl", hash = "sha256:7d492515ef589272ca7f734b0149d9a3289fd9c72fc11770cb69319ae97ebb47", size = 26815, upload-time = "2026-12-07T20:20:12.973Z" },
 ]
 
 [[package]]
@@ -2415,7 +2415,7 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'pyarrow'", specifier = ">=17.0.0" },
     { name = "rich", marker = "extra == 'cli'", specifier = ">=13.0.0" },
     { name = "ruff", marker = "extra == 'codegen-lint'", specifier = ">=0.15.1" },
-    { name = "s-layer-semantic-formats", specifier = ">=0.2.0,<0.3" },
+    { name = "s-layer-semantic-formats", specifier = ">=0.2.0,<0.4" },
     { name = "semolina", extras = ["cli"], marker = "extra == 'codegen-lint'", editable = "." },
     { name = "semolina", extras = ["cli", "snowflake", "databricks", "duckdb", "async", "pyarrow", "pandas", "polars", "arrowmodel"], marker = "extra == 'all'", editable = "." },
     { name = "semolina", extras = ["pyarrow"], marker = "extra == 'arrowmodel'", editable = "." },
