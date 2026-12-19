@@ -157,7 +157,7 @@ jobs:
       - name: Open pull request
         id: cpr
         if: steps.detect.outputs.bump == 'true'
-        uses: peter-evans/create-pull-request@v8.1.3
+        uses: peter-evans/create-pull-request@v8.1.4
         with:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           branch: chore/bump-duckdb
