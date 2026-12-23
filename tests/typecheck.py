@@ -122,8 +122,8 @@ def type_check(workdir: Path, files: Mapping[str, str], target: str) -> Report:
         ty's findings in ``target``.
 
     Raises:
-        AssertionError: If ty produced no parseable JSON report, with its stdout and stderr
-            attached.
+        AssertionError: If ty produced no parseable JSON report, or if its exit code
+            disagrees with the diagnostics it reported. The message carries ty's output.
     """
     for name, text in files.items():
         (workdir / name).write_text(text, encoding="utf-8")
