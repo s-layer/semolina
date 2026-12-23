@@ -262,6 +262,24 @@ def _and_all(predicates: list[Predicate]) -> Predicate | None:
     return joined
 
 
+def _view_name_of(query: Query) -> str:
+    """
+    Return the name of the view a query reads, from its first metric's or dimension's owner.
+
+    Args:
+        query: Query object with metrics or dimensions
+
+    Returns:
+        The owning model's view name, possibly schema-qualified.
+    """
+    fields = query.selected_metrics or query.selected_dimensions
+    assert fields, "a query selects at least one metric or dimension"
+    owner = fields[0].owner
+    assert owner is not None, "View name not found on field owner"
+    # Field.owner is typed as any class, but a field a query selects belongs to a SemanticView.
+    return cast("type[SemanticView]", owner)._view_name
+
+
 class SQLDialect(ABC):
     """
     Abstract base class for SQL generation dialects.
@@ -1687,22 +1705,7 @@ class SQLBuilder:
         Returns:
             FROM clause (e.g., 'FROM "sales_view"')
         """
-        # Get view name from first field's owner
-        view_name: str | None = None
-
-        if query.selected_metrics:
-            owner = query.selected_metrics[0].owner
-            assert owner is not None
-            view_name = cast("type[SemanticView]", owner)._view_name
-
-        elif query.selected_dimensions:
-            owner = query.selected_dimensions[0].owner
-            assert owner is not None
-            view_name = cast("type[SemanticView]", owner)._view_name
-
-        assert view_name is not None, "View name not found on field owner"
-
-        quoted_view = self.dialect.quote_table_name(view_name)
+        quoted_view = self.dialect.quote_table_name(_view_name_of(query))
         return f"FROM {quoted_view}"
 
     def _build_group_by_clause(self, query: Query) -> str:
@@ -2093,17 +2096,7 @@ class DuckDBSQLBuilder(SQLBuilder):
             if col_name not in metric_names:
                 metric_names.append(col_name)
 
-        # Get view name from first field's owner
-        view_name: str | None = None
-        if query.selected_metrics:
-            owner = query.selected_metrics[0].owner
-            assert owner is not None
-            view_name = cast("type[SemanticView]", owner)._view_name
-        elif query.selected_dimensions:
-            owner = query.selected_dimensions[0].owner
-            assert owner is not None
-            view_name = cast("type[SemanticView]", owner)._view_name
-        assert view_name is not None, "View name not found on field owner"
+        view_name = _view_name_of(query)
 
         # Since semantic_views 0.18.0 a call may list `facts` with neither `dimensions` nor
         # `metrics` (Snowflake's 2026_07 rule). A fact listed in `dimensions` is grouped on, and

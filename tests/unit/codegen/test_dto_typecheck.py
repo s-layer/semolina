@@ -39,7 +39,7 @@ That makes the claim *"passes with every rule on"* rather than *"passes under Se
 configuration"*, which turns on only some of the rules ty leaves off by default. That is
 only possible while the generated DTO imports nothing but ``pydantic``, ``decimal``,
 ``datetime`` and ``typing`` --
-:meth:`TestTheGeneratedDtoPassesStockStrict.test_the_generated_module_imports_only_the_strict_configs_reach`
+:meth:`TestTheGeneratedDtoPassesEveryRule.test_the_generated_module_imports_only_the_strict_configs_reach`
 turns that condition into a test, so the day it stops holding is a failure and not a
 silently weakened claim.
 
@@ -314,8 +314,8 @@ def test_the_type_check_cannot_quietly_vanish_from_a_dev_environment() -> None:
 
 
 @pytest.mark.skipif(not ty_available(), reason=STRICT_REQUIRES_DEV_GROUP)
-class TestTheGeneratedDtoPassesStockStrict:
-    """The renderer's own output, analysed under strict with no rule suppressions."""
+class TestTheGeneratedDtoPassesEveryRule:
+    """The renderer's own output, analysed with every ty rule as an error and no suppressions."""
 
     def test_the_generated_dto_reports_zero_errors(self, strict_report: Report) -> None:
         """The generated file is well typed, measured by error count rather than exit code."""
@@ -367,7 +367,7 @@ class TestTheGeneratedDtoPassesStockStrict:
 class TestTheTypeCheckHarnessCanFail:
     """The negative control: a runner that cannot fail proves nothing when it passes."""
 
-    def test_a_deliberately_unannotated_function_is_caught(self, control_report: Report) -> None:
+    def test_a_deliberately_mistyped_return_is_caught(self, control_report: Report) -> None:
         """
         A broken invocation would report zero errors forever and read as success.
 

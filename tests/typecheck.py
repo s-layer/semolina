@@ -164,6 +164,15 @@ def type_check(workdir: Path, files: Mapping[str, str], target: str) -> Report:
             f"stderr:\n{result.stderr}"
         )
         raise AssertionError(msg) from exc
+    # ty exits 1 when it reports diagnostics and 0 when it reports none. Anything else (an
+    # internal error, say) means the JSON, even a valid ``[]``, is not a measurement.
+    expected_returncode = 1 if raw else 0
+    if result.returncode != expected_returncode:
+        msg = (
+            f"ty exited {result.returncode} after reporting {len(raw)} diagnostics "
+            f"(expected {expected_returncode}).\nstderr:\n{result.stderr}"
+        )
+        raise AssertionError(msg)
     return Report(
         [
             Diagnostic(
