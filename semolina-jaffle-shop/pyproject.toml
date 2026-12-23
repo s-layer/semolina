@@ -22,8 +22,12 @@ markers = [
     "duckdb: Fast tests using in-memory DuckDB (no warehouse required)",
 ]
 
-[tool.basedpyright]
-pythonVersion = "3.11"
-typeCheckingMode = "standard"
+# ty's default rules, as a user's project would have them: looser than Semolina's own.
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
 include = ["src", "tests"]
-reportMissingTypeStubs = false
+
+[tool.ty.terminal]
+error-on-warning = true

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import pytest
 from duckdb_extension import load_semantic_views
 
+from semolina._compat import override
 from semolina.codegen.annotation_check import (
     ABSENT,
     ROUTE_METADATA,
@@ -1094,9 +1095,11 @@ class _RecordedEngine(Engine):
         self._view = view
         self._schema = schema
 
+    @override
     def introspect(self, view_name: str) -> IntrospectedView:
         return self._view
 
+    @override
     def connect(self) -> _RecordedConnection:
         return _RecordedConnection(self._schema)
 

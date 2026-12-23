@@ -1,10 +1,10 @@
 """
-Run basedpyright over source written to a temp directory, for tests that prove typing claims.
+Run ty over source written to a temp directory, for tests that prove typing claims.
 
 Shared by the generated-DTO type check and the builder's negative typing tests. Both need
-the same thing: a stock-strict configuration that is not Semolina's own (which disables
-several rules), an import of ``semolina`` resolved from the test interpreter's venv, and a
-harness that raises rather than reading green when basedpyright produced no report.
+the same thing: a strict configuration that is not Semolina's own (every ty rule on, as an
+error), an import of ``semolina`` resolved from the test interpreter's venv, and a harness
+that raises rather than reading green when ty produced no report.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -20,19 +21,19 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def basedpyright_available() -> bool:
+def ty_available() -> bool:
     """
-    Report whether basedpyright can be invoked in the current environment.
+    Report whether ty can be invoked in the current environment.
 
     Mirrors :func:`semolina.codegen.python_renderer.ruff_available` exactly -- same
     ``importlib.util.find_spec`` idiom, same ``sys.executable -m <tool>`` invocation shape
     downstream. The *consequence* of a False answer differs, and the module docstring says
-    why: ruff's absence degrades output, basedpyright's absence would degrade a proof.
+    why: ruff's absence degrades output, ty's absence would degrade a proof.
 
     Returns:
-        True if the ``basedpyright`` package is importable, False otherwise.
+        True if the ``ty`` package is importable, False otherwise.
     """
-    return importlib.util.find_spec("basedpyright") is not None
+    return importlib.util.find_spec("ty") is not None
 
 
 DEV_GROUP_MARKERS = ("syrupy", "pytest_cov")
@@ -44,18 +45,66 @@ installed?" without being confusable with "is the test suite running at all". ``
 itself cannot serve, since it is present by construction whenever this file executes.
 """
 
-STRICT_REQUIRES_DEV_GROUP = "basedpyright ships in the dev dependency group, which is absent here"
+STRICT_REQUIRES_DEV_GROUP = "ty ships in the dev dependency group, which is absent here"
+
+STRICT_CONFIG = """\
+[environment]
+python-version = "3.11"
+
+[rules]
+all = "error"
+"""
+"""
+The configuration every analysis here runs under: every ty rule, each one an error.
+
+Semolina's own ``pyproject.toml`` turns on only some of the rules ty leaves off by default,
+so a clean report here is a stronger claim than a clean ``ty check`` of the repository.
+"""
 
 
-def type_check(workdir: Path, files: Mapping[str, str], target: str) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Diagnostic:
+    """One finding from ty."""
+
+    rule: str
+    """The ty rule, e.g. ``invalid-argument-type``."""
+    line: int
+    """The 1-based line it starts on."""
+    message: str
+    """ty's description, which names the types involved."""
+
+
+@dataclass(frozen=True)
+class Report:
+    """What ty found in the analysed file. Every rule is an error, so every finding counts."""
+
+    diagnostics: list[Diagnostic]
+
+    @property
+    def error_count(self) -> int:
+        """The number of findings."""
+        return len(self.diagnostics)
+
+    @property
+    def rules(self) -> list[str]:
+        """The rule of each finding, in diagnostic order."""
+        return [d.rule for d in self.diagnostics]
+
+    @property
+    def lines(self) -> set[int]:
+        """The 1-based lines carrying at least one finding."""
+        return {d.line for d in self.diagnostics}
+
+
+def type_check(workdir: Path, files: Mapping[str, str], target: str) -> Report:
     """
-    Type-check one file under a dedicated stock-strict configuration.
+    Type-check one file under the dedicated strict configuration.
 
-    Writes every entry of ``files`` into ``workdir``, writes a ``pyrightconfig.json`` beside
-    them carrying ``typeCheckingMode = "strict"`` and no rule suppressions, and analyses
-    ``target``. ``--project`` points at that config while ``--pythonpath`` points at the
-    interpreter running the tests, which is what lets an import of ``semolina`` resolve from
-    the venv without inheriting the venv's project configuration along with it.
+    Writes every entry of ``files`` into ``workdir``, writes a ``ty.toml`` beside them
+    (:data:`STRICT_CONFIG`), and analyses ``target``. ``--project`` makes ``workdir`` the
+    project root, so the repository's own configuration is not picked up and a snippet can
+    import the files beside it; ``--python`` points at the interpreter running the tests,
+    which is what lets an import of ``semolina`` resolve from the venv.
 
     There is deliberately no ``FileNotFoundError`` guard and no broad ``except``, unlike
     :func:`semolina.codegen.python_renderer.format_with_ruff`. That function degrades to
@@ -70,43 +119,35 @@ def type_check(workdir: Path, files: Mapping[str, str], target: str) -> dict[str
             there to be imported.
 
     Returns:
-        basedpyright's parsed JSON report, carrying ``summary.errorCount`` and
-        ``generalDiagnostics``.
+        ty's findings in ``target``.
 
     Raises:
-        AssertionError: If basedpyright produced no parseable JSON report, with its stdout
-            and stderr attached.
+        AssertionError: If ty produced no parseable JSON report, with its stdout and stderr
+            attached.
     """
     for name, text in files.items():
         (workdir / name).write_text(text, encoding="utf-8")
 
-    config = workdir / "pyrightconfig.json"
-    config.write_text(
-        json.dumps(
-            {
-                "typeCheckingMode": "strict",
-                "pythonVersion": "3.11",
-                # So a snippet can import the generated module sitting beside it. The
-                # generated file's real home is a user's own package; `extraPaths` is how a
-                # temp directory stands in for that without inventing a package layout.
-                "extraPaths": [str(workdir)],
-            }
-        ),
-        encoding="utf-8",
-    )
+    config = workdir / "ty.toml"
+    config.write_text(STRICT_CONFIG, encoding="utf-8")
 
     result = subprocess.run(
         [
             sys.executable,
             "-m",
-            "basedpyright",
-            "--outputjson",
-            "--level",
-            "error",
+            "ty",
+            "check",
+            "--output-format",
+            "gitlab",
+            "--no-progress",
+            "--color",
+            "never",
             "--project",
+            str(workdir),
+            "--config-file",
             str(config),
-            "--pythonpath",
-            sys.executable,
+            "--python",
+            sys.prefix,
             str(workdir / target),
         ],
         capture_output=True,
@@ -115,28 +156,21 @@ def type_check(workdir: Path, files: Mapping[str, str], target: str) -> dict[str
     )
 
     try:
-        report: dict[str, Any] = json.loads(result.stdout)
+        raw: list[dict[str, Any]] = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
         msg = (
-            "basedpyright produced no JSON report, so nothing was measured.\n"
+            "ty produced no JSON report, so nothing was measured.\n"
             f"returncode: {result.returncode}\nstdout:\n{result.stdout}\n"
             f"stderr:\n{result.stderr}"
         )
         raise AssertionError(msg) from exc
-    return report
-
-
-def rules(report: dict[str, Any]) -> list[str]:
-    """
-    List the rule names basedpyright reported, in diagnostic order.
-
-    Args:
-        report: A parsed basedpyright JSON report.
-
-    Returns:
-        One rule name per diagnostic. A diagnostic with no ``rule`` key (a syntax error, for
-        instance) contributes an empty string rather than being dropped, so a count taken
-        from this list still matches ``generalDiagnostics``.
-    """
-    diagnostics: list[dict[str, Any]] = report["generalDiagnostics"]
-    return [str(d.get("rule", "")) for d in diagnostics]
+    return Report(
+        [
+            Diagnostic(
+                rule=str(d["check_name"]),
+                line=int(d["location"]["positions"]["begin"]["line"]),
+                message=str(d["description"]),
+            )
+            for d in raw
+        ]
+    )

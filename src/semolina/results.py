@@ -3,6 +3,8 @@
 from collections.abc import ItemsView, Iterator, KeysView, Mapping, Sequence, ValuesView
 from typing import Any
 
+from semolina._compat import override
+
 from .exceptions import SemolinaDuplicateColumnsError
 
 __all__ = ["Row", "_distinct_columns"]
@@ -80,6 +82,7 @@ class Row(Mapping[str, Any]):
                 f"Row has no field {name!r}. Available fields: {list(self._data.keys())}"
             ) from None
 
+    @override
     def __getitem__(self, key: str) -> Any:
         """
         Get field value via dict-style access.
@@ -95,6 +98,7 @@ class Row(Mapping[str, Any]):
         """
         return self._data[key]
 
+    @override
     def __setattr__(self, name: str, value: Any) -> None:
         """
         Prevent attribute assignment (Row is immutable).
@@ -108,6 +112,7 @@ class Row(Mapping[str, Any]):
         """
         raise AttributeError(f"Row objects are immutable. Cannot set {name!r}.")
 
+    @override
     def __getstate__(self) -> dict[str, Any]:
         """
         Return the field mapping, for copy, deepcopy and pickle.
@@ -130,6 +135,7 @@ class Row(Mapping[str, Any]):
         """
         object.__setattr__(self, "_data", dict(state))
 
+    @override
     def __hash__(self) -> int:
         """
         Hash the row by its fields, so equal rows hash equally.
@@ -149,6 +155,7 @@ class Row(Mapping[str, Any]):
         """
         return hash(frozenset(self._data.items()))
 
+    @override
     def __repr__(self) -> str:
         """
         Return human-readable representation.
@@ -159,6 +166,7 @@ class Row(Mapping[str, Any]):
         fields = ", ".join(f"{k}={v!r}" for k, v in self._data.items())
         return f"Row({fields})"
 
+    @override
     def __eq__(self, other: object) -> bool:
         """
         Check equality with another Row.
@@ -173,6 +181,7 @@ class Row(Mapping[str, Any]):
             return NotImplemented
         return self._data == other._data
 
+    @override
     def __len__(self) -> int:
         """
         Return number of fields.
@@ -182,6 +191,7 @@ class Row(Mapping[str, Any]):
         """
         return len(self._data)
 
+    @override
     def __contains__(self, key: object) -> bool:
         """
         Check if field exists.
@@ -203,6 +213,7 @@ class Row(Mapping[str, Any]):
         """
         return bool(self._data)
 
+    @override
     def __iter__(self) -> Iterator[str]:
         """
         Iterate over field names.
@@ -212,6 +223,7 @@ class Row(Mapping[str, Any]):
         """
         return iter(self._data)
 
+    @override
     def keys(self) -> KeysView[str]:
         """
         Get view of field names.
@@ -221,6 +233,7 @@ class Row(Mapping[str, Any]):
         """
         return self._data.keys()
 
+    @override
     def values(self) -> ValuesView[Any]:
         """
         Get view of field values.
@@ -230,7 +243,8 @@ class Row(Mapping[str, Any]):
         """
         return self._data.values()
 
-    def get(self, key: str, default: Any = None) -> Any:
+    @override
+    def get(self, key: str, default: Any = None) -> Any:  # ty: ignore[incompatible-method-override] -- fields are named by str
         """
         Return a field value, or ``default`` when the field is absent.
 
@@ -243,6 +257,7 @@ class Row(Mapping[str, Any]):
         """
         return self._data.get(key, default)
 
+    @override
     def items(self) -> ItemsView[str, Any]:
         """
         Get view of (field_name, value) pairs.

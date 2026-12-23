@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from orders import expected_by_grain
@@ -44,6 +44,9 @@ from support import norm_number
 
 from semolina import Dimension, Metric, SemanticView
 from semolina.fields import GRAINS, NullsOrdering
+
+if TYPE_CHECKING:
+    from semolina.fields import Grain
 
 # Every test in this module records/replays an ADBC cassette. The cassette name
 # is auto-derived from the node id (including the [snowflake_engine] /
@@ -594,7 +597,7 @@ class Orders(SemanticView, view="orders_view"):
 
 
 @pytest.mark.parametrize("unit", GRAINS)
-def test_revenue_by_timestamp_grain(backend_engine: Any, unit: str) -> None:  # noqa: ARG001
+def test_revenue_by_timestamp_grain(backend_engine: Any, unit: Grain) -> None:  # noqa: ARG001
     """
     Revenue by each grain of a timestamp matches the calendar oracle, values and types.
 
@@ -605,7 +608,7 @@ def test_revenue_by_timestamp_grain(backend_engine: Any, unit: str) -> None:  # 
     ``fetchall()`` gives as ``pandas.Timestamp``, a ``datetime`` subclass; that still
     meets the promise, so the finer grains are checked with ``isinstance``.
     """
-    period = Orders.ordered_at.grain(unit)  # pyright: ignore[reportArgumentType]
+    period = Orders.ordered_at.grain(unit)
     cursor = (
         Orders.query()
         .using("test")
@@ -626,9 +629,9 @@ def test_revenue_by_timestamp_grain(backend_engine: Any, unit: str) -> None:  # 
 
 
 @pytest.mark.parametrize("unit", ["year", "quarter", "month", "week", "day"])
-def test_revenue_by_date_grain(backend_engine: Any, unit: str) -> None:  # noqa: ARG001
+def test_revenue_by_date_grain(backend_engine: Any, unit: Grain) -> None:  # noqa: ARG001
     """A ``DATE`` dimension truncates to the same periods, and stays a ``date``."""
-    period = Orders.ordered_on.grain(unit)  # pyright: ignore[reportArgumentType]
+    period = Orders.ordered_on.grain(unit)
     cursor = (
         Orders.query()
         .using("test")

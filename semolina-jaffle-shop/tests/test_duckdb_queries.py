@@ -9,17 +9,23 @@ grouped, so assertions verify real values, real row counts, and real ordering.
 All tests marked with @pytest.mark.duckdb for selective execution.
 """
 
+from __future__ import annotations
+
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import pytest
 from semolina_jaffle_shop.jaffle_models import Customers, Orders, Products
+
+if TYPE_CHECKING:
+    from sqlalchemy.pool import QueuePool
 
 
 @pytest.mark.duckdb
 class TestFieldCombinations:
     """Test query field combinations against real DuckDB aggregation."""
 
-    def test_single_metric(self, orders_pool) -> None:
+    def test_single_metric(self, orders_pool: QueuePool) -> None:
         """A metrics-only query returns one aggregated row with the SUM."""
         with Orders.query().metrics(Orders.order_total).execute() as cursor:
             result = cursor.fetchall_rows()
@@ -30,7 +36,7 @@ class TestFieldCombinations:
         # SUM of all 12 fixture order_total values.
         assert result[0]["order_total"] == Decimal("656.54")
 
-    def test_multiple_metrics(self, orders_pool) -> None:
+    def test_multiple_metrics(self, orders_pool: QueuePool) -> None:
         """A multi-metric query returns one row with each metric SUM."""
         with Orders.query().metrics(Orders.order_total, Orders.order_count).execute() as cursor:
             result = cursor.fetchall_rows()
@@ -40,7 +46,7 @@ class TestFieldCombinations:
         # 12 fixture rows, each with order_count == 1.
         assert result[0]["order_count"] == 12
 
-    def test_metric_with_dimension(self, orders_pool) -> None:
+    def test_metric_with_dimension(self, orders_pool: QueuePool) -> None:
         """A metric grouped by a dimension returns one aggregated row per group."""
         with (
             Orders.query()
@@ -59,7 +65,7 @@ class TestFieldCombinations:
         assert by_group[True] == Decimal("571.30")
         assert by_group[False] == Decimal("85.24")
 
-    def test_dimension_only(self, orders_pool) -> None:
+    def test_dimension_only(self, orders_pool: QueuePool) -> None:
         """A dimension-only query returns the distinct dimension values."""
         with Orders.query().dimensions(Orders.is_food_order).execute() as cursor:
             result = cursor.fetchall_rows()
@@ -73,7 +79,7 @@ class TestFieldCombinations:
 class TestOrdering:
     """Test ORDER BY against real DuckDB execution."""
 
-    def test_order_by_metric_desc(self, orders_pool) -> None:
+    def test_order_by_metric_desc(self, orders_pool: QueuePool) -> None:
         """ORDER BY metric DESC returns groups sorted by the aggregated metric."""
         with (
             Orders.query()
@@ -89,7 +95,7 @@ class TestOrdering:
         # Food group (571.30) outranks non-food group (85.24).
         assert result[0]["is_food_order"] is True
 
-    def test_order_by_dimension_asc(self, customers_pool) -> None:
+    def test_order_by_dimension_asc(self, customers_pool: QueuePool) -> None:
         """ORDER BY dimension ASC returns rows in ascending dimension order."""
         with (
             Customers.query()
@@ -108,14 +114,14 @@ class TestOrdering:
 class TestLimiting:
     """Test LIMIT against real DuckDB execution."""
 
-    def test_limit_results(self, products_pool) -> None:
+    def test_limit_results(self, products_pool: QueuePool) -> None:
         """LIMIT caps the number of returned rows."""
         with Products.query().dimensions(Products.product_name).limit(3).execute() as cursor:
             result = cursor.fetchall_rows()
 
         assert len(result) == 3, "LIMIT 3 returns exactly three rows"
 
-    def test_limit_larger_than_data(self, products_pool) -> None:
+    def test_limit_larger_than_data(self, products_pool: QueuePool) -> None:
         """LIMIT larger than the dataset returns all available rows."""
         with Products.query().dimensions(Products.product_name).limit(100).execute() as cursor:
             result = cursor.fetchall_rows()
@@ -128,7 +134,7 @@ class TestLimiting:
 class TestFiltering:
     """Test real SQL WHERE filtering against DuckDB execution."""
 
-    def test_filter_boolean(self, orders_pool) -> None:
+    def test_filter_boolean(self, orders_pool: QueuePool) -> None:
         """A boolean dimension filter reduces the distinct rows returned."""
         with Orders.query().dimensions(Orders.is_food_order).execute() as cursor:
             all_rows = cursor.fetchall_rows()
@@ -147,7 +153,7 @@ class TestFiltering:
             "All returned rows satisfy is_food_order == True"
         )
 
-    def test_filter_comparison(self, orders_pool) -> None:
+    def test_filter_comparison(self, orders_pool: QueuePool) -> None:
         """
         A dimension comparison filter reduces grouped results.
 
@@ -185,7 +191,7 @@ class TestFiltering:
 class TestMultiModelQueries:
     """Test queries across all three jaffle-shop views via jaffle_pool."""
 
-    def test_orders_query(self, jaffle_pool) -> None:
+    def test_orders_query(self, jaffle_pool: QueuePool) -> None:
         """Orders query executes with all views registered."""
         with Orders.query().metrics(Orders.order_total, Orders.order_count).execute() as cursor:
             result = cursor.fetchall_rows()
@@ -194,7 +200,7 @@ class TestMultiModelQueries:
         assert result[0]["order_total"] == Decimal("656.54")
         assert result[0]["order_count"] == 12
 
-    def test_customers_query(self, jaffle_pool) -> None:
+    def test_customers_query(self, jaffle_pool: QueuePool) -> None:
         """Customers query executes with all views registered."""
         with (
             Customers.query()
@@ -209,7 +215,7 @@ class TestMultiModelQueries:
         assert "customer_name" in result[0]
         assert all(r["customers"] == 1 for r in result)
 
-    def test_products_query(self, jaffle_pool) -> None:
+    def test_products_query(self, jaffle_pool: QueuePool) -> None:
         """Products (metric-less) query returns distinct dimension combinations."""
         with (
             Products.query().dimensions(Products.product_name, Products.product_type).execute()

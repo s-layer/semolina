@@ -13,7 +13,10 @@ from semolina.config import _load_semantic_views, create_engine
 from semolina.dialect import Dialect
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
+
+    from adbc_poolhouse import SnowflakeConfig
 
 
 # ---------------------------------------------------------------------------
@@ -29,7 +32,7 @@ def _write_toml(tmp_path: Path, content: str) -> Path:
 
 
 @pytest.fixture()
-def mock_config_map():
+def mock_config_map() -> Iterator[dict[str, MagicMock]]:
     """Patch _CONFIG_MAP with mock config classes for isolated testing."""
     mock_sf = MagicMock()
     mock_db = MagicMock()
@@ -57,7 +60,7 @@ class TestConfigDispatch:
         mock_create_pool: MagicMock,
         mock_config_map: dict[str, MagicMock],
         tmp_path: Path,
-    ):
+    ) -> None:
         """TOML with type='snowflake' dispatches to SnowflakeConfig."""
         toml_file = _write_toml(
             tmp_path,
@@ -75,7 +78,7 @@ class TestConfigDispatch:
         mock_create_pool: MagicMock,
         mock_config_map: dict[str, MagicMock],
         tmp_path: Path,
-    ):
+    ) -> None:
         """TOML with type='databricks' dispatches to DatabricksConfig."""
         toml_file = _write_toml(
             tmp_path,
@@ -93,7 +96,7 @@ class TestConfigDispatch:
         mock_create_pool: MagicMock,
         mock_config_map: dict[str, MagicMock],
         tmp_path: Path,
-    ):
+    ) -> None:
         """TOML with type='duckdb' dispatches to DuckDBConfig."""
         from sqlalchemy.pool import QueuePool
 
@@ -113,7 +116,7 @@ class TestConfigDispatch:
         mock_create_pool: MagicMock,
         mock_config_map: dict[str, MagicMock],
         tmp_path: Path,
-    ):
+    ) -> None:
         """The 'type' key is NOT passed to config class constructor."""
         toml_file = _write_toml(
             tmp_path,
@@ -136,12 +139,12 @@ class TestConfigDispatch:
 class TestConfigErrors:
     """Tests for error handling in create_engine() name dispatch."""
 
-    def test_missing_file_raises_file_not_found(self):
+    def test_missing_file_raises_file_not_found(self) -> None:
         """FileNotFoundError for nonexistent path."""
         with pytest.raises(FileNotFoundError):
             create_engine("default", config_path="/nonexistent/path/.semolina.toml")
 
-    def test_missing_connection_raises_key_error(self, tmp_path: Path):
+    def test_missing_connection_raises_key_error(self, tmp_path: Path) -> None:
         """KeyError when connection name not in TOML."""
         toml_file = _write_toml(
             tmp_path,
@@ -150,7 +153,7 @@ class TestConfigErrors:
         with pytest.raises(KeyError):
             create_engine("nonexistent", config_path=toml_file)
 
-    def test_missing_connection_shows_available(self, tmp_path: Path):
+    def test_missing_connection_shows_available(self, tmp_path: Path) -> None:
         """KeyError message includes available connection names."""
         toml_file = _write_toml(
             tmp_path,
@@ -159,7 +162,7 @@ class TestConfigErrors:
         with pytest.raises(KeyError, match="default"):
             create_engine("nonexistent", config_path=toml_file)
 
-    def test_missing_type_raises_value_error(self, tmp_path: Path):
+    def test_missing_type_raises_value_error(self, tmp_path: Path) -> None:
         """ValueError when type field absent."""
         toml_file = _write_toml(
             tmp_path,
@@ -168,7 +171,7 @@ class TestConfigErrors:
         with pytest.raises(ValueError, match="type"):
             create_engine("default", config_path=toml_file)
 
-    def test_unsupported_type_raises_value_error(self, tmp_path: Path):
+    def test_unsupported_type_raises_value_error(self, tmp_path: Path) -> None:
         """ValueError for type='unknown'."""
         toml_file = _write_toml(
             tmp_path,
@@ -177,7 +180,7 @@ class TestConfigErrors:
         with pytest.raises(ValueError, match="unknown"):
             create_engine("default", config_path=toml_file)
 
-    def test_unsupported_type_shows_supported(self, tmp_path: Path):
+    def test_unsupported_type_shows_supported(self, tmp_path: Path) -> None:
         """ValueError message includes supported types list."""
         toml_file = _write_toml(
             tmp_path,
@@ -186,7 +189,7 @@ class TestConfigErrors:
         with pytest.raises(ValueError, match="snowflake"):
             create_engine("default", config_path=toml_file)
 
-    def test_unsupported_type_shows_duckdb_in_supported(self, tmp_path: Path):
+    def test_unsupported_type_shows_duckdb_in_supported(self, tmp_path: Path) -> None:
         """ValueError for unknown type includes 'duckdb' in supported list."""
         toml_file = _write_toml(
             tmp_path,
@@ -204,7 +207,7 @@ class TestConfigErrors:
 class TestSemanticViewsListener:
     """Tests for _load_semantic_views event listener and DuckDB auto-wiring."""
 
-    def test_duckdb_pool_extension_loaded(self, tmp_path: Path):
+    def test_duckdb_pool_extension_loaded(self, tmp_path: Path) -> None:
         """DuckDB engine created by create_engine() auto-loads the extension."""
         pytest.importorskip("adbc_driver_duckdb")
 
@@ -291,7 +294,7 @@ class TestSemanticViewsListener:
 class TestAsyncPoolContract:
     """Tests for the guard over adbc-poolhouse's undocumented inner sync pool."""
 
-    def test_create_async_engine_reports_a_missing_inner_pool(self):
+    def test_create_async_engine_reports_a_missing_inner_pool(self) -> None:
         """
         A poolhouse release without ``AsyncPool._pool`` raises a message naming the cause.
 
@@ -338,7 +341,7 @@ class TestCreateEngine:
     def test_create_engine_config_object_snowflake_dialect(
         self,
         mock_create_pool: MagicMock,
-    ):
+    ) -> None:
         """create_engine(SnowflakeConfig(...)) returns an Engine with the Snowflake dialect."""
         from adbc_poolhouse import SnowflakeConfig
         from pydantic import SecretStr
@@ -360,7 +363,7 @@ class TestCreateEngine:
     def test_create_engine_config_object_duckdb_dialect(
         self,
         mock_create_pool: MagicMock,
-    ):
+    ) -> None:
         """create_engine(DuckDBConfig(...)) returns an Engine with the DuckDB dialect."""
         from adbc_poolhouse import DuckDBConfig
         from sqlalchemy.pool import QueuePool
@@ -378,7 +381,7 @@ class TestCreateEngine:
     def test_create_engine_duckdb_attaches_semantic_views_listener(
         self,
         mock_create_pool: MagicMock,
-    ):
+    ) -> None:
         """create_engine(DuckDBConfig(...)) attaches the _load_semantic_views connect listener."""
         from adbc_poolhouse import DuckDBConfig
         from sqlalchemy.pool import QueuePool
@@ -396,7 +399,7 @@ class TestCreateEngine:
     def test_create_engine_snowflake_no_semantic_views_listener(
         self,
         mock_create_pool: MagicMock,
-    ):
+    ) -> None:
         """create_engine(SnowflakeConfig(...)) does NOT attach the DuckDB connect listener."""
         from adbc_poolhouse import SnowflakeConfig
         from pydantic import SecretStr
@@ -418,7 +421,7 @@ class TestCreateEngine:
         self,
         mock_create_pool: MagicMock,
         tmp_path: Path,
-    ):
+    ) -> None:
         """create_engine("default", config_path=...) reads [connections.default] from TOML."""
         from semolina.config import create_engine
         from semolina.engines.sql import SnowflakeDialect
@@ -439,7 +442,7 @@ class TestCreateEngine:
         self,
         mock_create_pool: MagicMock,
         tmp_path: Path,
-    ):
+    ) -> None:
         """create_engine("analytics", config_path=...) reads that named section."""
         from sqlalchemy.pool import QueuePool
 
@@ -458,7 +461,7 @@ class TestCreateEngine:
         assert isinstance(engine.dialect, DuckDBDialect)
 
     @pytest.mark.anyio
-    async def test_create_async_engine_name_dispatch_named_connection(self, tmp_path: Path):
+    async def test_create_async_engine_name_dispatch_named_connection(self, tmp_path: Path) -> None:
         """
         create_async_engine("analytics", config_path=...) reads that named section too.
 
@@ -496,7 +499,7 @@ class TestDialectForConfigType:
     skewed by a future config subclass relationship.
     """
 
-    def test_snowflake_config_maps_to_snowflake_dialect(self):
+    def test_snowflake_config_maps_to_snowflake_dialect(self) -> None:
         """A SnowflakeConfig resolves to Dialect.SNOWFLAKE."""
         from adbc_poolhouse import SnowflakeConfig
         from pydantic import SecretStr
@@ -506,7 +509,7 @@ class TestDialectForConfigType:
         config = SnowflakeConfig(account="xy12345", user="u", password=SecretStr("p"))
         assert _dialect_for_config_type(config) is Dialect.SNOWFLAKE
 
-    def test_databricks_config_maps_to_databricks_dialect(self):
+    def test_databricks_config_maps_to_databricks_dialect(self) -> None:
         """A DatabricksConfig resolves to Dialect.DATABRICKS."""
         from adbc_poolhouse import DatabricksConfig
         from pydantic import SecretStr
@@ -520,7 +523,7 @@ class TestDialectForConfigType:
         )
         assert _dialect_for_config_type(config) is Dialect.DATABRICKS
 
-    def test_duckdb_config_maps_to_duckdb_dialect(self):
+    def test_duckdb_config_maps_to_duckdb_dialect(self) -> None:
         """A DuckDBConfig resolves to Dialect.DUCKDB."""
         from adbc_poolhouse import DuckDBConfig
 
@@ -529,7 +532,7 @@ class TestDialectForConfigType:
         config = DuckDBConfig(database=":memory:")
         assert _dialect_for_config_type(config) is Dialect.DUCKDB
 
-    def test_subclass_does_not_resolve_by_isinstance(self):
+    def test_subclass_does_not_resolve_by_isinstance(self) -> None:
         """
         A subclass of a known config is NOT silently matched to the parent's dialect.
 
@@ -547,7 +550,7 @@ class TestDialectForConfigType:
         with pytest.raises(ValueError, match="Unsupported config type 'CustomDuckDBConfig'"):
             _dialect_for_config_type(config)
 
-    def test_unknown_config_type_raises_value_error(self):
+    def test_unknown_config_type_raises_value_error(self) -> None:
         """An entirely unrelated object raises a clear ValueError listing supported configs."""
         from semolina.config import _dialect_for_config_type
 
@@ -555,7 +558,7 @@ class TestDialectForConfigType:
             _dialect_for_config_type(object())
 
 
-def _snowflake_config():
+def _snowflake_config() -> SnowflakeConfig:
     """
     Build a valid Snowflake config for tests that mock the pool.
 
@@ -586,7 +589,7 @@ class TestCreateEngineRegisters:
     """
 
     @patch("semolina.config.create_pool")
-    def test_no_registration_happens_by_default(self, mock_create_pool: MagicMock):
+    def test_no_registration_happens_by_default(self, mock_create_pool: MagicMock) -> None:
         """The default is unchanged behaviour: an engine nobody can look up by name."""
         from semolina.config import create_engine
         from semolina.registry import _engines
@@ -598,7 +601,9 @@ class TestCreateEngineRegisters:
         assert _engines == {}
 
     @patch("semolina.config.create_pool")
-    def test_register_true_on_a_config_object_uses_default(self, mock_create_pool: MagicMock):
+    def test_register_true_on_a_config_object_uses_default(
+        self, mock_create_pool: MagicMock
+    ) -> None:
         """A config object has no section name, so ``True`` means the registry's own default."""
         from semolina.config import create_engine
         from semolina.registry import get_engine
@@ -613,7 +618,7 @@ class TestCreateEngineRegisters:
     @patch("semolina.config.create_pool")
     def test_register_true_on_a_connection_name_reuses_that_name(
         self, mock_create_pool: MagicMock, tmp_path: Path
-    ):
+    ) -> None:
         """The section name is the registration name -- not ``"default"``."""
         from semolina.config import create_engine
         from semolina.registry import _engines, get_engine
@@ -630,7 +635,9 @@ class TestCreateEngineRegisters:
         assert list(_engines) == ["analytics"]
 
     @patch("semolina.config.create_pool")
-    def test_an_explicit_string_overrides_the_connection_name(self, mock_create_pool: MagicMock):
+    def test_an_explicit_string_overrides_the_connection_name(
+        self, mock_create_pool: MagicMock
+    ) -> None:
         """``register="reports"`` registers under that name and no other."""
         from semolina.config import create_engine
         from semolina.registry import _engines, get_engine
@@ -645,7 +652,7 @@ class TestCreateEngineRegisters:
     @patch("semolina.config.create_pool")
     def test_a_duplicate_name_raises_and_leaves_the_first_engine_registered(
         self, mock_create_pool: MagicMock
-    ):
+    ) -> None:
         """
         Registration goes through the same guard as a hand-written ``register`` call.
 
@@ -672,7 +679,7 @@ class TestCreateEngineRegisters:
     @patch("semolina.config.create_pool")
     def test_a_duplicate_name_releases_the_pool_it_could_not_register(
         self, mock_create_pool: MagicMock
-    ):
+    ) -> None:
         """
         The losing engine's pool is closed rather than leaked.
 
@@ -694,7 +701,9 @@ class TestCreateEngineRegisters:
         assert losing_pool.close.called
 
     @patch("semolina.config.create_pool")
-    def test_a_flaky_close_does_not_mask_the_registration_error(self, mock_create_pool: MagicMock):
+    def test_a_flaky_close_does_not_mask_the_registration_error(
+        self, mock_create_pool: MagicMock
+    ) -> None:
         """
         The name clash is the actionable error, so a failing teardown must not replace it.
 
@@ -724,7 +733,7 @@ class TestEngineScopesItsOwnTeardown:
     """
 
     @patch("semolina.config.create_pool")
-    def test_leaving_the_block_unregisters_and_disposes(self, mock_create_pool: MagicMock):
+    def test_leaving_the_block_unregisters_and_disposes(self, mock_create_pool: MagicMock) -> None:
         """Both halves of the teardown run, and the block binds the engine."""
         from semolina.config import create_engine
         from semolina.registry import _engines, get_engine
@@ -741,7 +750,7 @@ class TestEngineScopesItsOwnTeardown:
         assert engine._pool.close.called
 
     @patch("semolina.config.create_pool")
-    def test_an_unregistered_engine_is_still_disposed(self, mock_create_pool: MagicMock):
+    def test_an_unregistered_engine_is_still_disposed(self, mock_create_pool: MagicMock) -> None:
         """Scoped disposal is useful on its own -- scripts and codegen never register."""
         from semolina.config import create_engine
 
@@ -756,7 +765,7 @@ class TestEngineScopesItsOwnTeardown:
         assert engine._pool.close.called
 
     @patch("semolina.config.create_pool")
-    def test_the_pool_is_disposed_when_the_block_raises(self, mock_create_pool: MagicMock):
+    def test_the_pool_is_disposed_when_the_block_raises(self, mock_create_pool: MagicMock) -> None:
         """
         The pool is the OS-level resource, so it is the one teardown that cannot be skipped.
 
@@ -779,7 +788,7 @@ class TestEngineScopesItsOwnTeardown:
         assert engine._pool.close.called
 
     @patch("semolina.config.create_pool")
-    def test_a_hand_made_registration_is_not_undone(self, mock_create_pool: MagicMock):
+    def test_a_hand_made_registration_is_not_undone(self, mock_create_pool: MagicMock) -> None:
         """
         The engine drops only the name ``create_engine`` gave it.
 
@@ -800,7 +809,7 @@ class TestEngineScopesItsOwnTeardown:
         assert list(_engines) == ["mine"]
 
     @patch("semolina.config.create_pool")
-    def test_unregistering_early_does_not_break_the_exit(self, mock_create_pool: MagicMock):
+    def test_unregistering_early_does_not_break_the_exit(self, mock_create_pool: MagicMock) -> None:
         """``unregister`` is a documented silent no-op, so a double removal is harmless."""
         from semolina.config import create_engine
         from semolina.registry import _engines, unregister
@@ -817,7 +826,9 @@ class TestEngineScopesItsOwnTeardown:
         assert engine._pool.close.called
 
     @patch("semolina.config.create_pool")
-    def test_a_replacement_under_the_same_name_survives_the_exit(self, mock_create_pool: MagicMock):
+    def test_a_replacement_under_the_same_name_survives_the_exit(
+        self, mock_create_pool: MagicMock
+    ) -> None:
         """
         The name is dropped only while it still points at *this* engine.
 

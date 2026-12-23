@@ -9,15 +9,8 @@ A live measurement showed the ADBC cursor returns the identical 13-column
 mock here feeds those same rows through a mocked ``connect()`` / ``cursor()``
 seam rather than a native-driver module stub.
 
-The engine is built with ``create_engine(SnowflakeConfig(...))`` (D1). The mocks
-are deliberately untyped (``MagicMock`` cursors and a patched ``connect()``), so
-the per-rule scope-disables below keep basedpyright strict quiet on the mock
-seam without a ``# type: ignore``.
+The engine is built with ``create_engine(SnowflakeConfig(...))`` (D1).
 """
-# Test-only mock seam: MagicMock cursors and patch.object(engine, "connect", ...)
-# are untyped by construction. Scope-disable the rules the mock seam triggers
-# under basedpyright strict (intentionally not a `# type: ignore`).
-# pyright: reportUnknownMemberType=false
 
 from __future__ import annotations
 

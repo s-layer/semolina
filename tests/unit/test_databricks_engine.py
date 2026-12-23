@@ -11,15 +11,7 @@ generation, and ``introspect()``: its parsing of ``DESCRIBE TABLE EXTENDED ...
 AS JSON`` and its ADBC error translation, over a mocked cursor. The real ADBC
 introspection path is validated end-to-end against a recorded cassette in
 ``tests/integration/test_introspect.py``.
-
-The mocks are deliberately untyped (``MagicMock`` pool / cursor and a patched
-``connect()``), so the per-rule scope-disable below keeps basedpyright strict
-quiet on the mock seam without a ``# type: ignore``.
 """
-# Test-only mock seam: MagicMock pool/cursor and patch.object(engine, "connect")
-# are untyped by construction. Scope-disable the rules the mock seam triggers
-# under basedpyright strict (intentionally not a `# type: ignore`).
-# pyright: reportUnknownMemberType=false
 
 from __future__ import annotations
 

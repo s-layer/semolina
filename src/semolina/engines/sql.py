@@ -18,6 +18,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from semolina import dialect as _dialect
+from semolina._compat import override
 from semolina.fields import DATE_GRAINS
 from semolina.filters import (
     And,
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from semolina.dialect import Dialect
+    from semolina.models import SemanticView
     from semolina.query import Query
 
 __all__ = [
@@ -707,10 +709,12 @@ class SnowflakeDialect(SQLDialect):
     kind: ClassVar[Dialect | None] = _dialect.Dialect.SNOWFLAKE
 
     @property
+    @override
     def placeholder(self) -> str:
         """Return ? placeholder for the Snowflake ADBC driver (qmark paramstyle)."""
         return "?"
 
+    @override
     def binds(self, value: Any) -> bool:
         """
         Refuse to bind a date, datetime or time: the Snowflake ADBC driver rejects them.
@@ -728,6 +732,7 @@ class SnowflakeDialect(SQLDialect):
         """
         return not isinstance(value, datetime.date | datetime.time)
 
+    @override
     def render_literal(self, value: Any) -> str:
         r"""
         Render a Python value as a Snowflake SQL literal.
@@ -754,6 +759,7 @@ class SnowflakeDialect(SQLDialect):
             return f"'{_timestamp_literal_text(value)}'::TIMESTAMP_TZ"
         return super().render_literal(value)
 
+    @override
     def escape_string_text(self, text: str) -> str:
         r"""
         Double a string's backslashes, then its single quotes.
@@ -769,6 +775,7 @@ class SnowflakeDialect(SQLDialect):
         """
         return super().escape_string_text(text.replace("\\", "\\\\"))
 
+    @override
     def quote_identifier(self, name: str) -> str:
         """
         Quote identifier using double quotes with escaping.
@@ -792,6 +799,7 @@ class SnowflakeDialect(SQLDialect):
         escaped = name.replace('"', '""')
         return f'"{escaped}"'
 
+    @override
     def wrap_metric(self, field_name: str) -> str:
         """
         Wrap metric using AGG() function.
@@ -809,6 +817,7 @@ class SnowflakeDialect(SQLDialect):
         """
         return f"AGG({self.quote_identifier(field_name)})"
 
+    @override
     def truncate_to_grain(self, column: str, unit: str) -> str:
         """
         Truncate to a grain, with weeks that start on Monday whatever ``WEEK_START`` says.
@@ -830,6 +839,7 @@ class SnowflakeDialect(SQLDialect):
             return f"DATEADD('day', 1 - DAYOFWEEKISO({column}), CAST({column} AS DATE))"
         return super().truncate_to_grain(column, unit)
 
+    @override
     def normalize_identifier(self, name: str) -> str:
         """
         Fold Python field name to Snowflake SQL column name.
@@ -882,6 +892,7 @@ class DatabricksDialect(SQLDialect):
     `` `Revenue` `` and `` `revenue` `` name one object, so either shadows a measure ``revenue``.
     """
 
+    @override
     def render_literal(self, value: Any) -> str:
         """
         Render a Python value as a Spark-SQL literal.
@@ -909,6 +920,7 @@ class DatabricksDialect(SQLDialect):
             raise NotImplementedError(msg)
         return super().render_literal(value)
 
+    @override
     def render_bool(self, value: bool) -> str:
         """
         Spell a boolean the way Spark SQL does.
@@ -921,6 +933,7 @@ class DatabricksDialect(SQLDialect):
         """
         return "true" if value else "false"
 
+    @override
     def escape_string_text(self, text: str) -> str:
         r"""
         Backslash-escape a Spark-SQL string literal's text.
@@ -939,10 +952,12 @@ class DatabricksDialect(SQLDialect):
         return text.replace("\\", "\\\\").replace("'", "\\'")
 
     @property
+    @override
     def placeholder(self) -> str:
         """Return the qmark ``?`` placeholder the Foundry ADBC driver binds."""
         return "?"
 
+    @override
     def quote_identifier(self, name: str) -> str:
         """
         Quote identifier using backticks with escaping.
@@ -966,6 +981,7 @@ class DatabricksDialect(SQLDialect):
         escaped = name.replace("`", "``")
         return f"`{escaped}`"
 
+    @override
     def wrap_metric(self, field_name: str) -> str:
         """
         Wrap metric using MEASURE() function.
@@ -983,6 +999,7 @@ class DatabricksDialect(SQLDialect):
         """
         return f"MEASURE({self.quote_identifier(field_name)})"
 
+    @override
     def truncate_to_grain(self, column: str, unit: str) -> str:
         """
         Truncate to a grain, keeping a sub-day grain's timestamp type.
@@ -1012,6 +1029,7 @@ class DatabricksDialect(SQLDialect):
             return super().truncate_to_grain(column, unit)
         return f"({column} - MAKE_DT_INTERVAL({interval}))"
 
+    @override
     def normalize_identifier(self, name: str) -> str:
         """
         Fold Python field name to Databricks SQL column name.
@@ -1051,10 +1069,12 @@ class DuckDBDialect(SQLDialect):
     """
 
     @property
+    @override
     def placeholder(self) -> str:
         """Return ? placeholder for DuckDB ADBC qmark paramstyle."""
         return "?"
 
+    @override
     def quote_identifier(self, name: str) -> str:
         """
         Quote identifier using double quotes with escaping.
@@ -1068,6 +1088,7 @@ class DuckDBDialect(SQLDialect):
         escaped = name.replace('"', '""')
         return f'"{escaped}"'
 
+    @override
     def wrap_metric(self, field_name: str) -> str:
         """
         Return plain quoted identifier (no AGG/MEASURE wrapping).
@@ -1083,6 +1104,7 @@ class DuckDBDialect(SQLDialect):
         """
         return self.quote_identifier(field_name)
 
+    @override
     def render_literal(self, value: Any) -> str:
         r"""
         Render a Python value as a DuckDB SQL literal.
@@ -1122,6 +1144,7 @@ class DuckDBDialect(SQLDialect):
             return "'" + "".join(f"\\x{byte:02X}" for byte in value) + "'::BLOB"
         return super().render_literal(value)
 
+    @override
     def normalize_identifier(self, name: str) -> str:
         """
         Fold Python field name to DuckDB SQL column name.
@@ -1136,6 +1159,7 @@ class DuckDBDialect(SQLDialect):
         """
         return name.lower()
 
+    @override
     def create_builder(self) -> SQLBuilder:
         """
         Create DuckDBSQLBuilder for DuckDB semantic_view() SQL.
@@ -1669,12 +1693,12 @@ class SQLBuilder:
         if query.selected_metrics:
             owner = query.selected_metrics[0].owner
             assert owner is not None
-            view_name = owner._view_name
+            view_name = cast("type[SemanticView]", owner)._view_name
 
         elif query.selected_dimensions:
             owner = query.selected_dimensions[0].owner
             assert owner is not None
-            view_name = owner._view_name
+            view_name = cast("type[SemanticView]", owner)._view_name
 
         assert view_name is not None, "View name not found on field owner"
 
@@ -2016,6 +2040,7 @@ class DuckDBSQLBuilder(SQLBuilder):
         ``semantic_views`` 0.18.0 and later group on. Only a fact-only query uses ``facts``.
     """
 
+    @override
     def _build_template(self, query: Query) -> tuple[str, list[Any]]:
         """
         Build DuckDB semantic_view() SQL with each value's slot marked.
@@ -2073,11 +2098,11 @@ class DuckDBSQLBuilder(SQLBuilder):
         if query.selected_metrics:
             owner = query.selected_metrics[0].owner
             assert owner is not None
-            view_name = owner._view_name
+            view_name = cast("type[SemanticView]", owner)._view_name
         elif query.selected_dimensions:
             owner = query.selected_dimensions[0].owner
             assert owner is not None
-            view_name = owner._view_name
+            view_name = cast("type[SemanticView]", owner)._view_name
         assert view_name is not None, "View name not found on field owner"
 
         # Since semantic_views 0.18.0 a call may list `facts` with neither `dimensions` nor
@@ -2136,6 +2161,7 @@ class DuckDBSQLBuilder(SQLBuilder):
 
         return "\n".join(parts), all_params
 
+    @override
     def _dimension_expression(self, field: Any) -> str:
         """
         Name a selected dimension in the outer ``SELECT`` by the column the call returns.
@@ -2188,6 +2214,7 @@ class DuckDBSQLBuilder(SQLBuilder):
                 fields.append(field)
         return fields
 
+    @override
     def _build_order_by_clause(self, query: Query) -> str:
         """
         Build ORDER BY clause using plain quoted identifiers for all fields.

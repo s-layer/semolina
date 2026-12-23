@@ -43,6 +43,7 @@ from typing import (
     NotRequired,
     TypeAlias,
     TypedDict,
+    cast,
     get_args,
 )
 
@@ -250,7 +251,7 @@ def field_by_name(model: type[SemanticView], name: str, *, path: str = "") -> Fi
             field_by_name(Sales, "revenue") is Sales.revenue  # True
     """
     fields = _model_fields(model)
-    if not isinstance(name, str):  # pyright: ignore[reportUnnecessaryIsInstance]
+    if not isinstance(name, str):
         raise SemolinaSpecError(
             f"a field name must be a string, got {type(name).__name__}: {name!r}", path
         )
@@ -340,7 +341,7 @@ def _model_fields(model: type[SemanticView]) -> Mapping[str, Field[Any]]:
     """
     from .models import SemanticView
 
-    if not (isinstance(model, type) and issubclass(model, SemanticView)):  # pyright: ignore[reportUnnecessaryIsInstance]
+    if not (isinstance(model, type) and issubclass(model, SemanticView)):
         raise TypeError(f"expected a SemanticView subclass, got {model!r}")
     return model._fields
 
@@ -381,14 +382,16 @@ def _coerce_scalar(field: Field[Any], value: Any, path: str) -> Any:
     """
     if not isinstance(value, str):
         return value
-    parse = _ISO_PARSERS.get(declared_type(field))
+    declared = declared_type(field)
+    parse = _ISO_PARSERS.get(declared)
     if parse is None:
         return value
     try:
         return parse(value)
     except ValueError:
+        kind = cast("type", declared).__name__
         raise SemolinaSpecError(
-            f"{value!r} is not an ISO {parse.__qualname__.split('.')[0]} for {field.name!r}",
+            f"{value!r} is not an ISO {kind} for {field.name!r}",
             path,
         ) from None
 
@@ -851,7 +854,7 @@ def build_query(
             #        .where(Sales.region == "West").order_by(Sales.revenue.desc()).limit(5)
     """
     _model_fields(model)
-    if not isinstance(spec, Mapping):  # pyright: ignore[reportUnnecessaryIsInstance]
+    if not isinstance(spec, Mapping):
         raise SemolinaSpecError(f"a query is an object, got {type(spec).__name__}: {spec!r}")
     extra = sorted(set(spec) - _SPEC_KEYS)
     if extra:

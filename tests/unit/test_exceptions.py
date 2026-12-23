@@ -6,10 +6,6 @@ catch "anything Semolina raised on purpose" in one clause. The original bases st
 ``except RuntimeError`` or ``except ValueError`` written against 0.6.0 still matches.
 """
 
-# Test-only: one test calls the private column check the cursors share, the narrowest way to
-# reach the duplicate-column error without a custom engine.
-# pyright: reportPrivateUsage=false
-
 from __future__ import annotations
 
 import ast
@@ -24,7 +20,7 @@ from semolina import exceptions
 from semolina.registry import get_async_engine, get_engine, reset
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 
 def _defined_exception_classes() -> list[tuple[str, type[BaseException]]]:
@@ -133,7 +129,7 @@ def test_engine_errors_live_in_exceptions_and_stay_importable_from_engines(name:
 
 
 @pytest.fixture
-def empty_registry():
+def empty_registry() -> Iterator[None]:
     """Start and finish with no engines registered."""
     reset()
     yield

@@ -27,6 +27,8 @@ from typing import (
     overload,
 )
 
+from semolina._compat import override
+
 __all__ = [
     "DATE_GRAINS",
     "GRAINS",
@@ -117,6 +119,7 @@ class NullsOrdering(Enum):
     LAST = "LAST"
     DEFAULT = None
 
+    @override
     def __repr__(self) -> str:
         """Return readable representation."""
         if self.value is None:
@@ -313,6 +316,7 @@ class Field(Generic[T]):
         """
         raise AttributeError(f"Field '{self.name}' cannot be deleted. Fields are immutable.")
 
+    @override
     def __repr__(self) -> str:
         """
         Return informative repr showing field type and name.
@@ -342,7 +346,8 @@ class Field(Generic[T]):
 
     # -- Comparison operators returning Predicate nodes -----------------------
 
-    def __eq__(self, value: Any) -> Exact:
+    @override
+    def __eq__(self, value: Any) -> Exact:  # ty: ignore[incompatible-method-override] -- builds a predicate
         """
         Create equality predicate: ``field == value``.
 
@@ -366,7 +371,8 @@ class Field(Generic[T]):
 
         return _Exact(field_name=name, value=value, source=self.source)
 
-    def __ne__(self, value: Any) -> NotEqual:
+    @override
+    def __ne__(self, value: Any) -> NotEqual:  # ty: ignore[incompatible-method-override] -- builds a predicate
         """
         Create inequality predicate: ``field != value``.
 
@@ -869,6 +875,7 @@ class Dimension(Field[T]):
         )
         self._grains: dict[str, GrainedDimension] = {}
 
+    @override
     def __set_name__(self, owner: type, name: str) -> None:
         """
         Bind the dimension to its model, forgetting grains made for any earlier owner.
@@ -1046,10 +1053,12 @@ class GrainedDimension(Dimension[Any]):
         """Whether the truncated value is a ``DATE`` (a day or coarser) or a ``TIMESTAMP``."""
         return self.unit in DATE_GRAINS
 
+    @override
     def __repr__(self) -> str:
         """Show the base field and the grain, as the call that made it reads."""
         return f"{self.base!r}.grain({self.unit!r})"
 
+    @override
     def grain(self, unit: Grain) -> GrainedDimension:
         """
         Refuse to truncate twice; truncate the base dimension instead.
@@ -1065,6 +1074,7 @@ class GrainedDimension(Dimension[Any]):
             f"{self.base.name!r} instead."
         )
 
+    @override
     def _filter_name(self) -> str:
         """
         Refuse a filter on a truncated dimension.
@@ -1117,6 +1127,7 @@ class OrderTerm:
     descending: bool = False
     nulls: NullsOrdering = NullsOrdering.DEFAULT
 
+    @override
     def __eq__(self, other: object) -> bool:
         """
         Compare by field *identity*, then by direction and NULL handling.
@@ -1142,6 +1153,7 @@ class OrderTerm:
             and self.nulls == other.nulls
         )
 
+    @override
     def __hash__(self) -> int:
         """
         Hash on the field's identity, matching :meth:`__eq__`.
@@ -1151,6 +1163,7 @@ class OrderTerm:
         """
         return hash((id(self.field), self.descending, self.nulls))
 
+    @override
     def __repr__(self) -> str:
         """Return readable representation."""
         direction = "DESC" if self.descending else "ASC"

@@ -208,7 +208,9 @@ def snowflake_engine(
                 # Where the temp schema lands, which the query pool must name: see
                 # snowflake_query_config.
                 cur.execute("SELECT CURRENT_DATABASE()")
-                session_database = cur.fetchone()[0]  # type: ignore[attr-defined]
+                row = cur.fetchone()
+                assert row is not None
+                session_database = row[0]
                 cur.execute(f"CREATE SCHEMA {schema_name}")
                 cur.execute(f"USE SCHEMA {schema_name}")
                 cur.execute(

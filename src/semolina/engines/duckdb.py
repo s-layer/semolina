@@ -18,6 +18,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
+from semolina._compat import override
 from semolina.engines.base import Engine
 
 # The single escaper for a `semantic_view()` string literal, shared with `DuckDBSQLBuilder`.
@@ -537,6 +538,7 @@ class DuckDBEngine(Engine):
         {"description", "label", "synonyms", "semantic_format"}
     )
 
+    @override
     def introspect(self, view_name: str) -> IntrospectedView:
         """
         Introspect a DuckDB semantic view and return its intermediate representation.

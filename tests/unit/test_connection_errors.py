@@ -10,10 +10,6 @@ A statement the warehouse rejects (a missing view, say) is not a connection fail
 still raises the driver's own error, as the web-api how-to documents.
 """
 
-# Test-only: the checkout tests patch the owned pool's ``connect`` to stand in for a
-# warehouse that refuses the connection.
-# pyright: reportPrivateUsage=false
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any

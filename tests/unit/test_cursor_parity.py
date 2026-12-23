@@ -12,10 +12,6 @@ twin did and in what order: which packages it demanded, whether it checked a DTO
 first, and how it claimed the result.
 """
 
-# Test-only: the tests set a cursor's private reader to put it in the "already streaming"
-# state.
-# pyright: reportPrivateUsage=false
-
 from __future__ import annotations
 
 import inspect

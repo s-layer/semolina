@@ -11,10 +11,6 @@ via the shared ``anyio_backend`` fixture in ``tests/conftest.py``.
 Test classes:
 - TestAsyncExecute: end-to-end execution and connection checkin
 """
-# Test-only: the async tests reach the owned async pool's inner sync pool via
-# engine._pool._pool to assert checkin. Scope-disable the private-access rule
-# (intentionally not a `# type: ignore`).
-# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 

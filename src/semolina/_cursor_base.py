@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from semolina._compat import override
+
 from .results import Row, _distinct_columns
 
 if TYPE_CHECKING:
@@ -245,6 +247,7 @@ class _CursorBase:
             "The pool slot is leaked and will not be reclaimed."
         )
 
+    @override
     def __repr__(self) -> str:
         """
         Return human-readable representation.

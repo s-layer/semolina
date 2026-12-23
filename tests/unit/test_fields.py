@@ -11,7 +11,7 @@ Tests cover:
 """
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -43,7 +43,7 @@ from semolina.filters import (
 class TestFieldValidation:
     """Test field name validation."""
 
-    def test_field_validation_valid_identifier(self):
+    def test_field_validation_valid_identifier(self) -> None:
         """Valid identifiers should be accepted."""
 
         class TestModel:
@@ -55,7 +55,7 @@ class TestFieldValidation:
         assert field.name == "valid_name"
         assert field.owner == TestModel
 
-    def test_field_validation_rejects_keywords(self):
+    def test_field_validation_rejects_keywords(self) -> None:
         """Python keywords should be rejected."""
 
         class TestModel:
@@ -71,7 +71,7 @@ class TestFieldValidation:
         with pytest.raises(ValueError, match="Python keyword"):
             field.__set_name__(TestModel, "return")
 
-    def test_field_validation_rejects_soft_keywords(self):
+    def test_field_validation_rejects_soft_keywords(self) -> None:
         """Python soft keywords should be rejected."""
 
         class TestModel:
@@ -84,7 +84,7 @@ class TestFieldValidation:
         with pytest.raises(ValueError, match="soft keyword"):
             field.__set_name__(TestModel, "case")
 
-    def test_field_validation_rejects_reserved_names(self):
+    def test_field_validation_rejects_reserved_names(self) -> None:
         """
         Reserved dict method names should be rejected.
 
@@ -100,7 +100,7 @@ class TestFieldValidation:
             with pytest.raises(ValueError, match="reserved"):
                 type(name, (SemanticView,), {name: Field(), "__annotations__": {}}, view="test")
 
-    def test_field_validation_rejects_invalid_identifiers(self):
+    def test_field_validation_rejects_invalid_identifiers(self) -> None:
         """Invalid Python identifiers should be rejected."""
 
         class TestModel:
@@ -117,7 +117,7 @@ class TestFieldValidation:
 class TestFieldDescriptorProtocol:
     """Test field descriptor protocol behavior."""
 
-    def test_class_level_access_returns_field(self):
+    def test_class_level_access_returns_field(self) -> None:
         """Class-level field access should return Field instance."""
 
         class TestModel:
@@ -127,7 +127,7 @@ class TestFieldDescriptorProtocol:
         assert isinstance(field, Field)
         assert field.name == "test_field"
 
-    def test_instance_level_access_raises_error(self):
+    def test_instance_level_access_raises_error(self) -> None:
         """Instance-level field access should raise AttributeError."""
 
         class TestModel:
@@ -137,7 +137,7 @@ class TestFieldDescriptorProtocol:
         with pytest.raises(AttributeError, match="cannot be accessed from instances"):
             _ = instance.test_field
 
-    def test_field_assignment_raises_error(self):
+    def test_field_assignment_raises_error(self) -> None:
         """Field assignment should raise AttributeError."""
 
         class TestModel:
@@ -147,7 +147,7 @@ class TestFieldDescriptorProtocol:
         with pytest.raises(AttributeError, match="cannot be modified"):
             instance.test_field = "new_value"
 
-    def test_field_deletion_raises_error(self):
+    def test_field_deletion_raises_error(self) -> None:
         """Field deletion should raise AttributeError."""
 
         class TestModel:
@@ -161,7 +161,7 @@ class TestFieldDescriptorProtocol:
 class TestFieldOrdering:
     """Test .asc() and .desc() methods on Field descriptors."""
 
-    def test_desc_returns_order_term(self):
+    def test_desc_returns_order_term(self) -> None:
         """Sales.revenue.desc() should return OrderTerm with descending=True."""
 
         class TestModel:
@@ -173,7 +173,7 @@ class TestFieldOrdering:
         assert term.descending is True
         assert term.nulls == NullsOrdering.DEFAULT
 
-    def test_asc_returns_order_term(self):
+    def test_asc_returns_order_term(self) -> None:
         """Sales.revenue.asc() should return OrderTerm with descending=False."""
 
         class TestModel:
@@ -185,7 +185,7 @@ class TestFieldOrdering:
         assert term.descending is False
         assert term.nulls == NullsOrdering.DEFAULT
 
-    def test_desc_with_nulls_first(self):
+    def test_desc_with_nulls_first(self) -> None:
         """Sales.revenue.desc(NullsOrdering.FIRST) should set nulls=FIRST."""
 
         class TestModel:
@@ -196,7 +196,7 @@ class TestFieldOrdering:
         assert term.descending is True
         assert term.nulls == NullsOrdering.FIRST
 
-    def test_asc_with_nulls_last(self):
+    def test_asc_with_nulls_last(self) -> None:
         """Sales.revenue.asc(NullsOrdering.LAST) should set nulls=LAST."""
 
         class TestModel:
@@ -207,7 +207,7 @@ class TestFieldOrdering:
         assert term.descending is False
         assert term.nulls == NullsOrdering.LAST
 
-    def test_desc_on_dimension(self):
+    def test_desc_on_dimension(self) -> None:
         """Sales.country.desc() should work on Dimension fields."""
 
         class TestModel:
@@ -217,7 +217,7 @@ class TestFieldOrdering:
         assert isinstance(term, OrderTerm)
         assert term.field is TestModel.country
 
-    def test_desc_on_fact(self):
+    def test_desc_on_fact(self) -> None:
         """Sales.unit_price.desc() should work on Fact fields."""
 
         class TestModel:
@@ -227,7 +227,7 @@ class TestFieldOrdering:
         assert isinstance(term, OrderTerm)
         assert term.field is TestModel.unit_price
 
-    def test_order_term_is_frozen(self):
+    def test_order_term_is_frozen(self) -> None:
         """OrderTerm attributes should not be modifiable after creation."""
 
         class TestModel:
@@ -236,9 +236,9 @@ class TestFieldOrdering:
         term = TestModel.revenue.desc()
         # Frozen dataclass should prevent modification
         with pytest.raises((AttributeError, TypeError)):
-            term.descending = False  # type: ignore[misc]
+            term.descending = False  # ty: ignore[invalid-assignment] -- frozen, so this must raise
 
-    def test_order_term_repr(self):
+    def test_order_term_repr(self) -> None:
         """repr(Sales.revenue.desc(NullsOrdering.FIRST)) should produce readable output."""
 
         class TestModel:
@@ -255,7 +255,7 @@ class TestFieldOrdering:
 class TestFieldOperators:
     """Test Field comparison operators returning Predicate nodes."""
 
-    def test_eq_returns_exact(self):
+    def test_eq_returns_exact(self) -> None:
         """Field == value should return Exact predicate."""
 
         class TestModel:
@@ -266,7 +266,7 @@ class TestFieldOperators:
         assert result.field_name == "country"
         assert result.value == "US"
 
-    def test_ne_returns_not_equal(self):
+    def test_ne_returns_not_equal(self) -> None:
         """Field != value should return NotEqual(...)."""
 
         class TestModel:
@@ -277,7 +277,7 @@ class TestFieldOperators:
         assert result.field_name == "country"
         assert result.value == "US"
 
-    def test_lt_returns_lt(self):
+    def test_lt_returns_lt(self) -> None:
         """Field < value should return Lt predicate."""
 
         class TestModel:
@@ -288,7 +288,7 @@ class TestFieldOperators:
         assert result.field_name == "revenue"
         assert result.value == 1000
 
-    def test_le_returns_lte(self):
+    def test_le_returns_lte(self) -> None:
         """Field <= value should return Lte predicate."""
 
         class TestModel:
@@ -299,7 +299,7 @@ class TestFieldOperators:
         assert result.field_name == "revenue"
         assert result.value == 1000
 
-    def test_gt_returns_gt(self):
+    def test_gt_returns_gt(self) -> None:
         """Field > value should return Gt predicate."""
 
         class TestModel:
@@ -310,7 +310,7 @@ class TestFieldOperators:
         assert result.field_name == "revenue"
         assert result.value == 1000
 
-    def test_ge_returns_gte(self):
+    def test_ge_returns_gte(self) -> None:
         """Field >= value should return Gte predicate."""
 
         class TestModel:
@@ -321,7 +321,7 @@ class TestFieldOperators:
         assert result.field_name == "revenue"
         assert result.value == 1000
 
-    def test_field_remains_hashable_despite_eq_override(self):
+    def test_field_remains_hashable_despite_eq_override(self) -> None:
         """Field.__hash__ should be preserved despite __eq__ override."""
 
         class TestModel:
@@ -339,7 +339,7 @@ class TestFieldOperators:
 class TestFieldNamedMethods:
     """Test named filter methods returning Predicate nodes."""
 
-    def test_between_returns_between(self):
+    def test_between_returns_between(self) -> None:
         """Field.between(lo, hi) should return Between with tuple value."""
 
         class TestModel:
@@ -350,7 +350,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "revenue"
         assert result.value == (100, 1000)
 
-    def test_in_returns_in(self):
+    def test_in_returns_in(self) -> None:
         """
         ``in_()`` returns an In predicate that keeps its own copy of the values.
 
@@ -371,7 +371,7 @@ class TestFieldNamedMethods:
         assert result == TestModel.country.in_(["US", "CA", "UK"])
 
     @pytest.mark.parametrize("values", ["US", b"US"], ids=["str", "bytes"])
-    def test_in_refuses_a_single_string(self, values: str | bytes):
+    def test_in_refuses_a_single_string(self, values: str | bytes) -> None:
         """
         A string is refused, not read as a collection of its characters.
 
@@ -385,16 +385,16 @@ class TestFieldNamedMethods:
         with pytest.raises(TypeError, match=r"in_\(\) takes a collection of values"):
             TestModel.country.in_(values)
 
-    def test_in_refuses_a_value_that_is_not_a_collection(self):
+    def test_in_refuses_a_value_that_is_not_a_collection(self) -> None:
         """A single number is refused when the predicate is built, not when SQL is built."""
 
         class TestModel:
             revenue = Metric()
 
         with pytest.raises(TypeError, match=r"in_\(\) takes a collection of values"):
-            TestModel.revenue.in_(5)  # pyright: ignore[reportArgumentType]
+            TestModel.revenue.in_(cast("Any", 5))
 
-    def test_in_built_through_lookup_is_checked_the_same_way(self):
+    def test_in_built_through_lookup_is_checked_the_same_way(self) -> None:
         """The ``lookup()`` escape hatch builds the same In, so it refuses a string too."""
 
         class TestModel:
@@ -403,7 +403,7 @@ class TestFieldNamedMethods:
         with pytest.raises(TypeError, match=r"in_\(\) takes a collection of values"):
             TestModel.country.lookup(In, "US")
 
-    def test_like_returns_like(self):
+    def test_like_returns_like(self) -> None:
         """Field.like(pattern) should return Like predicate."""
 
         class TestModel:
@@ -414,7 +414,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "name"
         assert result.value == "%Smith%"
 
-    def test_ilike_returns_ilike(self):
+    def test_ilike_returns_ilike(self) -> None:
         """Field.ilike(pattern) should return ILike predicate."""
 
         class TestModel:
@@ -425,7 +425,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "name"
         assert result.value == "%smith%"
 
-    def test_startswith_returns_startswith(self):
+    def test_startswith_returns_startswith(self) -> None:
         """Field.startswith(prefix) should return StartsWith predicate."""
 
         class TestModel:
@@ -436,7 +436,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "name"
         assert result.value == "A"
 
-    def test_istartswith_returns_istartswith(self):
+    def test_istartswith_returns_istartswith(self) -> None:
         """Field.istartswith(prefix) should return IStartsWith predicate."""
 
         class TestModel:
@@ -447,7 +447,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "name"
         assert result.value == "a"
 
-    def test_endswith_returns_endswith(self):
+    def test_endswith_returns_endswith(self) -> None:
         """Field.endswith(suffix) should return EndsWith predicate."""
 
         class TestModel:
@@ -458,7 +458,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "name"
         assert result.value == "son"
 
-    def test_iendswith_returns_iendswith(self):
+    def test_iendswith_returns_iendswith(self) -> None:
         """Field.iendswith(suffix) should return IEndsWith predicate."""
 
         class TestModel:
@@ -469,7 +469,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "name"
         assert result.value == "SON"
 
-    def test_iexact_returns_iexact(self):
+    def test_iexact_returns_iexact(self) -> None:
         """Field.iexact(value) should return IExact predicate."""
 
         class TestModel:
@@ -480,7 +480,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "country"
         assert result.value == "united states"
 
-    def test_isnull_returns_isnull(self):
+    def test_isnull_returns_isnull(self) -> None:
         """Field.isnull() should return IsNull with value=True."""
 
         class TestModel:
@@ -491,7 +491,7 @@ class TestFieldNamedMethods:
         assert result.field_name == "country"
         assert result.value is True
 
-    def test_named_methods_on_metric(self):
+    def test_named_methods_on_metric(self) -> None:
         """Named methods should work on Metric fields."""
 
         class TestModel:
@@ -501,7 +501,7 @@ class TestFieldNamedMethods:
         assert TestModel.revenue.in_([10, 20, 30]) == In("revenue", [10, 20, 30])
         assert TestModel.revenue.isnull() == IsNull("revenue", True)
 
-    def test_named_methods_on_fact(self):
+    def test_named_methods_on_fact(self) -> None:
         """Named methods should work on Fact fields."""
 
         class TestModel:
@@ -515,7 +515,7 @@ class TestFieldNamedMethods:
 class TestFieldLookupEscapeHatch:
     """Test Field.lookup() escape hatch for arbitrary Lookup subclasses."""
 
-    def test_lookup_returns_lookup_instance(self):
+    def test_lookup_returns_lookup_instance(self) -> None:
         """Field.lookup(cls, value) should return instance of given Lookup subclass."""
 
         class TestModel:
@@ -526,7 +526,7 @@ class TestFieldLookupEscapeHatch:
         assert result.field_name == "country"
         assert result.value == "US"
 
-    def test_lookup_with_different_types(self):
+    def test_lookup_with_different_types(self) -> None:
         """lookup() should work with any Lookup subclass."""
 
         class TestModel:
@@ -542,7 +542,7 @@ class TestFieldLookupEscapeHatch:
         assert between_result.field_name == "revenue"
         assert between_result.value == (10, 100)
 
-    def test_lookup_with_custom_subclass(self):
+    def test_lookup_with_custom_subclass(self) -> None:
         """lookup() should work with user-defined Lookup subclasses."""
         from semolina.filters import Lookup
 
@@ -562,7 +562,7 @@ class TestFieldLookupEscapeHatch:
 class TestFieldOperatorComposition:
     """Test Predicate composition via Field operators."""
 
-    def test_and_composition(self):
+    def test_and_composition(self) -> None:
         """(field == val) & (field > val) should return And(Exact, Gt)."""
 
         class TestModel:
@@ -572,7 +572,7 @@ class TestFieldOperatorComposition:
         result = (TestModel.country == "US") & (TestModel.revenue > 1000)
         assert result == And(Exact("country", "US"), Gt("revenue", 1000))
 
-    def test_or_composition(self):
+    def test_or_composition(self) -> None:
         """(field == val) | (field == val) should return Or(Exact, Exact)."""
 
         class TestModel:
@@ -581,7 +581,7 @@ class TestFieldOperatorComposition:
         result = (TestModel.country == "US") | (TestModel.country == "CA")
         assert result == Or(Exact("country", "US"), Exact("country", "CA"))
 
-    def test_not_composition(self):
+    def test_not_composition(self) -> None:
         """~(field == val) should return Not(Exact(...))."""
 
         class TestModel:
@@ -590,7 +590,7 @@ class TestFieldOperatorComposition:
         result = ~(TestModel.country == "US")
         assert result == Not(Exact("country", "US"))
 
-    def test_complex_composition(self):
+    def test_complex_composition(self) -> None:
         """Complex nested composition should produce correct tree."""
 
         class TestModel:
@@ -604,7 +604,7 @@ class TestFieldOperatorComposition:
             Or(Exact("country", "US"), Exact("country", "CA")), Gt("revenue", 1000)
         )
 
-    def test_named_method_composition(self):
+    def test_named_method_composition(self) -> None:
         """Named methods should compose with operators."""
 
         class TestModel:

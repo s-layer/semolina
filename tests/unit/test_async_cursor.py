@@ -29,11 +29,6 @@ Test classes:
   does not — named to match ``test_cursor.py``'s sync class so one
   ``-k MissingDependency`` selects both cursors' cases
 """
-# Test-only: the async tests reach the owned async pool's inner sync pool via
-# engine._pool._pool to assert checkin, and inspect cursor state such as
-# _closed / _reader. Scope-disable the private-access rule (intentionally not a
-# `# type: ignore`).
-# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 

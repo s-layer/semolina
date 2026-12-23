@@ -8,11 +8,11 @@ Semolina is an ultramodern, strongly-typed, Pythonic library for querying data w
 
 Run before committing:
 
-- **Pre-commit checks:** `prek run --all-files` (ruff lint+format, basedpyright strict, shellcheck, etc.)
+- **Pre-commit checks:** `prek run --all-files` (ruff lint+format, ty, shellcheck, etc.)
 - **Tests:** `just test` (runs unit tests + jaffle-shop mock tests)
 - **Docs build:** `just docs-build`
 
-Avoid `# type: ignore` in code; prefer solving the typing issue, use pyproject.toml-level exemptions as last resort.
+Avoid type-checker suppressions; prefer solving the typing issue. Where no type hint can say it, write `# ty: ignore[rule] -- reason`, or use a pyproject.toml-level exemption as a last resort. ruff's `ANN` rules catch unannotated parameters, which ty treats as unknown.
 
 ## Documentation standards
 

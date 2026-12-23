@@ -18,10 +18,10 @@ because the cost is the subprocess and not the assertion.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
-from typecheck import STRICT_REQUIRES_DEV_GROUP, basedpyright_available, type_check
+from typecheck import STRICT_REQUIRES_DEV_GROUP, Report, ty_available, type_check
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -82,7 +82,7 @@ def _misuse_source() -> tuple[str, dict[str, int]]:
 @pytest.fixture(scope="module")
 def misuse_report(
     tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[dict[str, Any], dict[str, int]]:
+) -> tuple[Report, dict[str, int]]:
     """Type-check the misuse file once for every case."""
     workdir: Path = tmp_path_factory.mktemp("builder_misuse")
     source, where = _misuse_source()
@@ -90,51 +90,35 @@ def misuse_report(
 
 
 @pytest.fixture(scope="module")
-def correct_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+def correct_report(tmp_path_factory: pytest.TempPathFactory) -> Report:
     """Type-check the correct-usage file once."""
     workdir: Path = tmp_path_factory.mktemp("builder_correct")
     source = _MODEL + "\n".join(CORRECT) + "\n"
     return type_check(workdir, {"correct.py": source}, "correct.py")
 
 
-def _error_lines(report: dict[str, Any]) -> set[int]:
-    """
-    Return the 1-based lines basedpyright reported an error on.
-
-    Args:
-        report: A parsed basedpyright JSON report.
-
-    Returns:
-        The set of lines carrying at least one error.
-    """
-    diagnostics: list[dict[str, Any]] = report["generalDiagnostics"]
-    return {
-        int(d["range"]["start"]["line"]) + 1 for d in diagnostics if d.get("severity") == "error"
-    }
-
-
-@pytest.mark.skipif(not basedpyright_available(), reason=STRICT_REQUIRES_DEV_GROUP)
+@pytest.mark.skipif(not ty_available(), reason=STRICT_REQUIRES_DEV_GROUP)
 @pytest.mark.parametrize("case", list(MISUSES))
 def test_misuse_is_reported_at_the_call(
-    case: str, misuse_report: tuple[dict[str, Any], dict[str, int]]
+    case: str, misuse_report: tuple[Report, dict[str, int]]
 ) -> None:
     """Each misuse carries a type error on its own line."""
     report, where = misuse_report
-    assert where[case] in _error_lines(report), (
-        f"{MISUSES[case]!r} type-checked clean; diagnostics: {report['generalDiagnostics']}"
+    assert where[case] in report.lines, (
+        f"{MISUSES[case]!r} type-checked clean; diagnostics: {report.diagnostics}"
     )
 
 
-@pytest.mark.skipif(not basedpyright_available(), reason=STRICT_REQUIRES_DEV_GROUP)
+@pytest.mark.skipif(not ty_available(), reason=STRICT_REQUIRES_DEV_GROUP)
 def test_misuse_errors_land_only_on_misuse_lines(
-    misuse_report: tuple[dict[str, Any], dict[str, int]],
+    misuse_report: tuple[Report, dict[str, int]],
 ) -> None:
     """The model and the query above the misuses type-check clean, so no error is borrowed."""
     report, where = misuse_report
-    assert _error_lines(report) <= set(where.values()), report["generalDiagnostics"]
+    assert report.lines <= set(where.values()), report.diagnostics
 
 
-@pytest.mark.skipif(not basedpyright_available(), reason=STRICT_REQUIRES_DEV_GROUP)
-def test_correct_usage_type_checks_clean(correct_report: dict[str, Any]) -> None:
-    """Every builder method called correctly carries no error, under stock strict."""
-    assert correct_report["summary"]["errorCount"] == 0, correct_report["generalDiagnostics"]
+@pytest.mark.skipif(not ty_available(), reason=STRICT_REQUIRES_DEV_GROUP)
+def test_correct_usage_type_checks_clean(correct_report: Report) -> None:
+    """Every builder method called correctly carries no error, with every ty rule on."""
+    assert correct_report.error_count == 0, correct_report.diagnostics

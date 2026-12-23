@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   typecheck:
-    name: Type check with basedpyright
+    name: Type check with ty
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -45,15 +45,15 @@ jobs:
       - name: Sync dependencies
         run: uv sync --locked --dev --extra all
 
-      - name: Run basedpyright
-        run: uv run basedpyright
+      - name: Run ty
+        run: uv run ty check
 
       # The jaffle-shop example is a workspace member with its own, looser config
-      # ("standard", as a user's project would be); the root config does not include it,
+      # (ty's default rules, as a user's project would have them); the root config does not include it,
       # so nothing type-checked it before (TEST-05).
-      - name: Run basedpyright on the jaffle-shop example
+      - name: Run ty on the jaffle-shop example
         working-directory: semolina-jaffle-shop
-        run: uv run basedpyright
+        run: uv run ty check
 
   lint:
     name: Lint with ruff
@@ -104,7 +104,7 @@ jobs:
 
     # The rest of .pre-commit-config.yaml: whitespace, uv-lock, shellcheck,
     # blacken-docs and sphinx-lint. Until 2026-12 nothing ran these in CI. ruff and
-    # basedpyright are skipped because the jobs above already run them.
+    # ty are skipped because the jobs above already run them.
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -120,7 +120,7 @@ jobs:
 
       - name: Run pre-commit hooks
         env:
-          SKIP: ruff,ruff-format,basedpyright,basedpyright-jaffle-shop
+          SKIP: ruff,ruff-format,ty,ty-jaffle-shop
         run: prek run --all-files --show-diff-on-failure
 
   test:

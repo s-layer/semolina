@@ -12,9 +12,6 @@ These tests run through the real poolhouse pool and adapter. Only the connector'
 results, so what the fake records is exactly what Semolina's statements look like when they
 reach the connector.
 """
-# The fake connector is untyped by construction, as the real one ships no stubs.
-# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
-# pyright: reportUnknownArgumentType=false
 
 from __future__ import annotations
 

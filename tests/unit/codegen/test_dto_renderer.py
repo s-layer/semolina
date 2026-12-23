@@ -820,7 +820,7 @@ class TestTheGeneratedDtoAcceptsItsOwnFieldNames:
         source = render_dtos([probed], backend_label="snowflake")
         dto_class = _load_generated(source, "RevenueByCountry")
 
-        instance = dto_class(country="CA", revenue=decimal.Decimal("2000"))
+        instance = dto_class.model_validate({"country": "CA", "revenue": decimal.Decimal("2000")})
 
         assert instance.model_dump() == {"country": "CA", "revenue": decimal.Decimal("2000")}
 
