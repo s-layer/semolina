@@ -191,7 +191,6 @@ wheel-exclude = ["semolina/conftest.py"]
 
 [dependency-groups]
 dev = [
-    "basedpyright>=1.38.0",
     "hypothesis>=6.170.11",
     "ipython>=9.10.0",
     "jsonschema>=4.26.0",
@@ -208,6 +207,7 @@ dev = [
     # The second half of the asyncio/Trio test matrix: adbc-poolhouse[async] declares
     # only `anyio>=4.13`, and anyio does not vendor Trio.
     "trio>=0.33.0",
+    "ty>=1.5.0",
 ]
 docs = [
     "sphinx>=8.0",
@@ -218,32 +218,30 @@ docs = [
     "sphinx-autobuild[dev]>=2025.8.25",
 ]
 
-[tool.basedpyright]
-pythonVersion = "3.11"
-typeCheckingMode = "strict"
+[tool.ty.environment]
+# The oldest Python this project supports, so newer APIs don't type-check clean.
+python-version = "3.11"
+
+[tool.ty.src]
 include = ["src", "tests"]
-# Tests legitimately access private members (_metrics, _fields, etc.) for validation
-reportPrivateUsage = false
-# Field.__eq__ and __ne__ intentionally return Q objects instead of bool for query DSL
-reportIncompatibleMethodOverride = false
-# Field, Metric, Dimension, Fact are Generic[T] descriptors. Unsubscripted usage (e.g.
-# revenue = Metric()) is valid when the type parameter is irrelevant to the usage context
-# (tests, doctests, example models). Python 3.13 TypeVar defaults (PEP 696) would resolve
-# this at the language level; for 3.11/3.12 we suppress the cascade of Unknown errors.
-reportUnknownMemberType = false
-reportUnknownVariableType = false
-reportUnknownArgumentType = false
-# Lambda parameters in MagicMock.side_effect can't be annotated without wrapper function
-reportUnknownLambdaType = false
-# pyarrow does not ship type stubs (no py.typed marker as of pyarrow 17+). We still
-# annotate cursor return types with precise `pyarrow.Table` / `pyarrow.RecordBatchReader`
-# under TYPE_CHECKING so IDEs and downstream users get the right hints, but basedpyright
-# would otherwise flag every imported symbol as a missing stub / unknown return type.
-reportMissingTypeStubs = false
-reportUnknownParameterType = false
-# A suppression that no longer suppresses anything hides nothing but its own staleness, and
-# the next real error on that line would be silenced by it.
-reportUnnecessaryTypeIgnoreComment = "error"
+
+[tool.ty.terminal]
+# Warnings fail the run too, so there is no quiet list to miss.
+error-on-warning = true
+
+# ty's default rules, plus these. All but unused-ignore-comment are off by default.
+[tool.ty.rules]
+missing-override-decorator = "error"
+missing-type-argument = "error"
+non-exhaustive-match = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-unresolved-reference = "error"
+redundant-condition-strict = "error"
+dynamic-function-decorator-return = "error"
+unsound-yield = "error"
+unsupported-dynamic-base = "error"
+unused-ignore-comment = "error"
 
 [tool.ruff]
 target-version = "py311"
@@ -253,8 +251,9 @@ src = ["src"]
 extend-exclude = [".planning"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "TCH", "D", "TID", "BLE"]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "TCH", "D", "TID", "BLE", "ANN"]
 ignore = [
+    "ANN401",  # allow an explicit Any
     "D1",    # don't require docstrings everywhere
     "D202",  # allow blank line after docstring (common in tests)
     "D203",  # conflicts with D211 (no blank line before class docstring)
@@ -285,6 +284,8 @@ banned-module-level-imports = ["pyarrow", "pandas", "polars", "arrowmodel"]
 # is not optional to it, and it is reached only through the `semolina codegen` CLI.
 # test_dto_packaging.py asserts `import semolina` never executes it.
 "src/semolina/codegen/arrow_map.py" = ["TID253"]
+# A copy of dbt's jaffle-shop project, kept as upstream wrote it.
+"dbt-jaffle-shop/**" = ["ANN"]
 
 [tool.uv.workspace]
 members = ["semolina-jaffle-shop"]

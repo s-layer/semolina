@@ -27,7 +27,7 @@ pytest.importorskip("adbc_driver_duckdb")
 class TestExtensionLoading:
     """Test DuckDB semantic_views extension auto-loading."""
 
-    def test_extension_installed_and_loaded(self, duckdb_pool: Any):
+    def test_extension_installed_and_loaded(self, duckdb_pool: Any) -> None:
         """semantic_views extension is installed and loaded after pool connect."""
         with duckdb_pool.connect() as conn:
             cur = conn.cursor()
@@ -42,7 +42,7 @@ class TestExtensionLoading:
             assert loaded, "semantic_views extension not loaded"
             cur.close()
 
-    def test_extension_auto_loads_on_new_connection(self):
+    def test_extension_auto_loads_on_new_connection(self) -> None:
         """Fresh DuckDB pool with event listener loads extension automatically."""
         from adbc_poolhouse import DuckDBConfig, close_pool, create_pool
         from sqlalchemy import event
@@ -78,7 +78,7 @@ class TestExtensionLoading:
 class TestInMemorySharedDatabase:
     """Every pooled ``:memory:`` connection opens the database the pool's source holds."""
 
-    def test_new_connection_sees_committed_data_and_seed_runs_once(self, duckdb_pool: Any):
+    def test_new_connection_sees_committed_data_and_seed_runs_once(self, duckdb_pool: Any) -> None:
         """
         A second physical connection sees a row the first committed.
 
@@ -115,7 +115,7 @@ class TestInMemorySharedDatabase:
 class TestExecuteWithPool:
     """Test Query.execute() wired through the pool registry path."""
 
-    def test_execute_with_duckdb_pool_returns_cursor(self, duckdb_pool: Any):
+    def test_execute_with_duckdb_pool_returns_cursor(self, duckdb_pool: Any) -> None:
         """Register DuckDB pool, execute query, get SemolinaCursor with Rows."""
         from semolina.cursor import SemolinaCursor
 
@@ -126,7 +126,7 @@ class TestExecuteWithPool:
         assert len(rows) == 2
         cursor.close()
 
-    def test_execute_with_named_pool_using(self):
+    def test_execute_with_named_pool_using(self) -> None:
         """Build a DuckDB Engine, register it by name, .using('test') resolves it."""
         from adbc_poolhouse import DuckDBConfig, close_pool
 
@@ -175,7 +175,7 @@ class TestExecuteWithPool:
             semolina.unregister("test")
             close_pool(engine._pool)
 
-    def test_execute_returns_aggregated_data(self, duckdb_pool: Any):
+    def test_execute_returns_aggregated_data(self, duckdb_pool: Any) -> None:
         """DuckDB actually aggregates metrics (SUM) and groups by dimensions."""
         cursor = Sales.query().metrics(Sales.revenue).dimensions(Sales.country).execute()
         rows = cursor.fetchall_rows()
@@ -187,13 +187,13 @@ class TestExecuteWithPool:
         assert revenues["CA"] == 2000
         cursor.close()
 
-    def test_execute_with_no_engine_registered_raises(self):
+    def test_execute_with_no_engine_registered_raises(self) -> None:
         """execute() raises ValueError when no engine is registered."""
         query = Sales.query().metrics(Sales.revenue).dimensions(Sales.country)
         with pytest.raises(ValueError, match="No engine registered"):
             query.execute()
 
-    def test_execute_cursor_lifecycle(self, duckdb_pool: Any):
+    def test_execute_cursor_lifecycle(self, duckdb_pool: Any) -> None:
         """The cursor holds a pooled connection until close() returns it."""
         cursor = Sales.query().metrics(Sales.revenue).execute()
         assert duckdb_pool.checkedout() == 1
@@ -269,7 +269,9 @@ class TestExecuteErrorPathReleasesConnection:
         monkeypatch.setattr(engine, "connect", lambda: conn)
         return engine
 
-    def test_connection_returned_when_cursor_execute_raises(self, monkeypatch: pytest.MonkeyPatch):
+    def test_connection_returned_when_cursor_execute_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """If cur.execute() raises, the connection is returned to the pool."""
         from adbc_poolhouse import close_pool
 
@@ -283,7 +285,9 @@ class TestExecuteErrorPathReleasesConnection:
         finally:
             close_pool(engine._pool)
 
-    def test_connection_returned_when_conn_cursor_raises(self, monkeypatch: pytest.MonkeyPatch):
+    def test_connection_returned_when_conn_cursor_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """If conn.cursor() raises, the connection is returned to the pool."""
         from adbc_poolhouse import close_pool
 
@@ -301,7 +305,7 @@ class TestExecuteErrorPathReleasesConnection:
 class TestEngineDispose:
     """Engine.dispose() is the public pool-teardown entry point."""
 
-    def test_dispose_uses_close_pool_for_adbc_pools(self):
+    def test_dispose_uses_close_pool_for_adbc_pools(self) -> None:
         """dispose() routes an ADBC-backed pool through adbc_poolhouse.close_pool."""
         from unittest.mock import MagicMock, patch
 
@@ -317,7 +321,7 @@ class TestEngineDispose:
             mock_close_pool.assert_called_once_with(pool)
             pool.close.assert_not_called()
 
-    def test_dispose_disposes_a_real_pool(self):
+    def test_dispose_disposes_a_real_pool(self) -> None:
         """dispose() closes the connections a real DuckDB engine's pool is holding."""
         from adbc_poolhouse import DuckDBConfig
 

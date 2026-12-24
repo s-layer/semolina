@@ -26,6 +26,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from semolina import registry
+from semolina._compat import override
 from semolina.engines.sql import DuckDBDialect, SnowflakeDialect
 from semolina.registry import get_async_engine, get_engine
 
@@ -75,7 +76,7 @@ def _fake_async_engine(dialect: Any, inner_pool: Any = None) -> Any:
     return engine
 
 
-def test_unregister_nonexistent():
+def test_unregister_nonexistent() -> None:
     """Unregistering a nonexistent engine does not raise an error."""
     registry.unregister("nonexistent")  # Should not raise
 
@@ -88,7 +89,7 @@ def test_unregister_nonexistent():
 class TestEngineRegistry:
     """Tests for the name→Engine registry path (register(engine) / get_engine)."""
 
-    def test_register_stores_engine(self):
+    def test_register_stores_engine(self) -> None:
         """register("name", engine) stores the engine; get_engine retrieves it."""
         engine = _fake_engine(SnowflakeDialect())
         registry.register("default", engine)
@@ -96,7 +97,7 @@ class TestEngineRegistry:
         assert result is engine
         assert isinstance(result.dialect, SnowflakeDialect)
 
-    def test_register_duckdb_engine(self):
+    def test_register_duckdb_engine(self) -> None:
         """A DuckDB engine round-trips through register/get_engine with its dialect."""
         engine = _fake_engine(DuckDBDialect())
         registry.register("default", engine)
@@ -104,7 +105,7 @@ class TestEngineRegistry:
         assert result is engine
         assert isinstance(result.dialect, DuckDBDialect)
 
-    def test_get_engine_none_returns_default(self):
+    def test_get_engine_none_returns_default(self) -> None:
         """get_engine(None) returns the default engine."""
         engine = _fake_engine(SnowflakeDialect())
         registry.register("default", engine)
@@ -112,38 +113,38 @@ class TestEngineRegistry:
         assert result is engine
         assert isinstance(result.dialect, SnowflakeDialect)
 
-    def test_get_engine_no_arg_returns_default(self):
+    def test_get_engine_no_arg_returns_default(self) -> None:
         """get_engine() with no argument returns the default engine."""
         engine = _fake_engine(SnowflakeDialect())
         registry.register("default", engine)
         result = get_engine()
         assert result is engine
 
-    def test_get_engine_nonexistent_raises(self):
+    def test_get_engine_nonexistent_raises(self) -> None:
         """get_engine for nonexistent name raises ValueError."""
         with pytest.raises(ValueError, match="No engine registered"):
             get_engine("nonexistent")
 
-    def test_get_engine_nonexistent_with_available(self):
+    def test_get_engine_nonexistent_with_available(self) -> None:
         """get_engine error message lists available engines when some exist."""
         registry.register("prod", _fake_engine(SnowflakeDialect()))
         with pytest.raises(ValueError, match="Available engines"):
             get_engine("nonexistent")
 
-    def test_duplicate_engine_name_raises(self):
+    def test_duplicate_engine_name_raises(self) -> None:
         """Registering a duplicate engine name raises ValueError."""
         registry.register("default", _fake_engine(SnowflakeDialect()))
         with pytest.raises(ValueError, match="already registered"):
             registry.register("default", _fake_engine(DuckDBDialect()))
 
-    def test_reset_clears_engines(self):
+    def test_reset_clears_engines(self) -> None:
         """reset() clears the engine registry."""
         registry.register("default", _fake_engine(SnowflakeDialect()))
         registry.reset()
         with pytest.raises(ValueError):
             get_engine("default")
 
-    def test_reset_uses_close_pool_for_adbc_pools(self):
+    def test_reset_uses_close_pool_for_adbc_pools(self) -> None:
         """reset() calls close_pool() for the engine's pool when it is an ADBC pool."""
         pool = MagicMock()
         pool._adbc_source = MagicMock()  # Mark as ADBC pool
@@ -155,14 +156,14 @@ class TestEngineRegistry:
             mock_close_pool.assert_called_once_with(pool)
             pool.close.assert_not_called()
 
-    def test_unregister_removes_engine(self):
+    def test_unregister_removes_engine(self) -> None:
         """unregister() removes the engine from the registry."""
         registry.register("default", _fake_engine(SnowflakeDialect()))
         registry.unregister("default")
         with pytest.raises(ValueError):
             get_engine("default")
 
-    def test_multiple_engines(self):
+    def test_multiple_engines(self) -> None:
         """Register multiple engines and retrieve them independently."""
         prod = _fake_engine(SnowflakeDialect())
         dev = _fake_engine(DuckDBDialect())
@@ -175,7 +176,7 @@ class TestEngineRegistry:
         assert dev_result is dev
         assert isinstance(dev_result.dialect, DuckDBDialect)
 
-    def test_register_with_empty_name(self):
+    def test_register_with_empty_name(self) -> None:
         """Registering an engine with an empty string name works."""
         engine = _fake_engine(SnowflakeDialect())
         registry.register("", engine)
@@ -192,7 +193,7 @@ class TestEngineRegistry:
 class TestAsyncEngineRegistry:
     """Tests for the separate name→AsyncEngine store."""
 
-    def test_register_async_stores_engine(self):
+    def test_register_async_stores_engine(self) -> None:
         """register_async_engine("name", engine) stores it; get_async_engine retrieves it."""
         engine = _fake_async_engine(DuckDBDialect())
         registry.register_async_engine("default", engine)
@@ -200,25 +201,25 @@ class TestAsyncEngineRegistry:
         assert result is engine
         assert isinstance(result.dialect, DuckDBDialect)
 
-    def test_get_async_engine_none_returns_default(self):
+    def test_get_async_engine_none_returns_default(self) -> None:
         """get_async_engine(None) returns the default async engine."""
         engine = _fake_async_engine(SnowflakeDialect())
         registry.register_async_engine("default", engine)
         assert get_async_engine(None) is engine
 
-    def test_get_async_engine_no_arg_returns_default(self):
+    def test_get_async_engine_no_arg_returns_default(self) -> None:
         """get_async_engine() with no argument returns the default async engine."""
         engine = _fake_async_engine(SnowflakeDialect())
         registry.register_async_engine("default", engine)
         assert get_async_engine() is engine
 
-    def test_duplicate_async_engine_name_raises(self):
+    def test_duplicate_async_engine_name_raises(self) -> None:
         """Registering a duplicate async engine name raises ValueError naming the name."""
         registry.register_async_engine("reports", _fake_async_engine(SnowflakeDialect()))
         with pytest.raises(ValueError, match="'reports' is already registered"):
             registry.register_async_engine("reports", _fake_async_engine(DuckDBDialect()))
 
-    def test_same_name_may_hold_both_kinds(self):
+    def test_same_name_may_hold_both_kinds(self) -> None:
         """One name may hold a sync and an async engine; each lookup returns its own kind."""
         sync_engine = _fake_engine(SnowflakeDialect())
         async_engine = _fake_async_engine(DuckDBDialect())
@@ -228,13 +229,13 @@ class TestAsyncEngineRegistry:
         assert get_engine("reports") is sync_engine
         assert get_async_engine("reports") is async_engine
 
-    def test_get_async_engine_never_falls_back_to_sync_store(self):
+    def test_get_async_engine_never_falls_back_to_sync_store(self) -> None:
         """A name registered only as a sync engine is not visible to get_async_engine."""
         registry.register("reports", _fake_engine(SnowflakeDialect()))
         with pytest.raises(ValueError, match="No async engine registered"):
             get_async_engine("reports")
 
-    def test_get_async_engine_nonexistent_lists_available_sorted(self):
+    def test_get_async_engine_nonexistent_lists_available_sorted(self) -> None:
         """The miss message lists the registered async engine names, sorted."""
         registry.register_async_engine("prod", _fake_async_engine(SnowflakeDialect()))
         registry.register_async_engine("dev", _fake_async_engine(DuckDBDialect()))
@@ -242,7 +243,7 @@ class TestAsyncEngineRegistry:
             get_async_engine("nonexistent")
         assert "Available async engines: 'dev', 'prod'" in str(excinfo.value)
 
-    def test_get_async_engine_empty_registry_hint_names_async_register(self):
+    def test_get_async_engine_empty_registry_hint_names_async_register(self) -> None:
         """With no async engines registered the hint points at register_async_engine."""
         with pytest.raises(ValueError) as excinfo:
             get_async_engine("nonexistent")
@@ -250,18 +251,18 @@ class TestAsyncEngineRegistry:
         assert "register_async_engine" in message
         assert "create_async_engine" in message
 
-    def test_unregister_async_nonexistent_is_silent(self):
+    def test_unregister_async_nonexistent_is_silent(self) -> None:
         """Unregistering an absent async engine is a silent no-op."""
         registry.unregister_async_engine("nonexistent")  # Should not raise
 
-    def test_unregister_async_removes_engine(self):
+    def test_unregister_async_removes_engine(self) -> None:
         """unregister_async_engine() removes the engine from the async store."""
         registry.register_async_engine("default", _fake_async_engine(DuckDBDialect()))
         registry.unregister_async_engine("default")
         with pytest.raises(ValueError):
             get_async_engine("default")
 
-    def test_unregister_async_leaves_sync_registration(self):
+    def test_unregister_async_leaves_sync_registration(self) -> None:
         """Unregistering the async engine under a name leaves the sync one registered."""
         sync_engine = _fake_engine(SnowflakeDialect())
         registry.register("reports", sync_engine)
@@ -273,7 +274,7 @@ class TestAsyncEngineRegistry:
         with pytest.raises(ValueError):
             get_async_engine("reports")
 
-    def test_registration_functions_are_not_coroutines(self):
+    def test_registration_functions_are_not_coroutines(self) -> None:
         """All three async-registry functions are plain defs, not coroutines."""
         import inspect
 
@@ -283,13 +284,13 @@ class TestAsyncEngineRegistry:
             registry.unregister_async_engine,
             registry.reset,
         ):
-            assert not inspect.iscoroutinefunction(func), func.__name__
+            assert not inspect.iscoroutinefunction(func), func
 
 
 class TestResetTearsDownBothStores:
     """Tests for the synchronous reset() across both engine kinds."""
 
-    def test_reset_clears_both_registries(self):
+    def test_reset_clears_both_registries(self) -> None:
         """reset() empties the sync store and the async store."""
         registry.register("default", _fake_engine(SnowflakeDialect()))
         registry.register_async_engine("default", _fake_async_engine(DuckDBDialect()))
@@ -301,7 +302,7 @@ class TestResetTearsDownBothStores:
         with pytest.raises(ValueError):
             get_async_engine("default")
 
-    def test_reset_closes_inner_sync_pool_not_the_async_pool(self):
+    def test_reset_closes_inner_sync_pool_not_the_async_pool(self) -> None:
         """reset() disposes an async engine via close_pool on the inner sync pool."""
         engine = _fake_async_engine(DuckDBDialect())
         registry.register_async_engine("default", engine)
@@ -314,7 +315,7 @@ class TestResetTearsDownBothStores:
         # un-awaited coroutine object and close nothing.
         engine._pool.close.assert_not_called()
 
-    def test_reset_clears_both_stores_when_async_teardown_raises(self):
+    def test_reset_clears_both_stores_when_async_teardown_raises(self) -> None:
         """A failing async teardown does not stop reset() from clearing either store."""
         engine = _fake_async_engine(DuckDBDialect())
         registry.register("default", _fake_engine(SnowflakeDialect()))
@@ -326,7 +327,7 @@ class TestResetTearsDownBothStores:
         assert registry._async_engines == {}
         assert registry._engines == {}
 
-    def test_reset_reports_a_missing_inner_pool(self):
+    def test_reset_reports_a_missing_inner_pool(self) -> None:
         """
         A poolhouse release without ``AsyncPool._pool`` raises a message naming the cause.
 
@@ -348,7 +349,7 @@ class TestResetTearsDownBothStores:
         with pytest.raises(RuntimeError, match="adbc-poolhouse"):
             registry.reset()
 
-    def test_reset_clears_both_stores_when_the_inner_pool_guard_raises(self):
+    def test_reset_clears_both_stores_when_the_inner_pool_guard_raises(self) -> None:
         """
         A propagating contract break still leaves both registries empty.
 
@@ -370,7 +371,7 @@ class TestResetTearsDownBothStores:
         assert registry._engines == {}
         assert registry._async_engines == {}
 
-    def test_reset_clears_both_stores_when_sync_dispose_raises_unexpectedly(self):
+    def test_reset_clears_both_stores_when_sync_dispose_raises_unexpectedly(self) -> None:
         """
         An unexpected ``dispose()`` error propagates and still empties both stores.
 
@@ -389,7 +390,7 @@ class TestResetTearsDownBothStores:
         assert registry._engines == {}
         assert registry._async_engines == {}
 
-    def test_reset_actually_tears_down_a_real_async_pool(self, async_duckdb_engine: Any):
+    def test_reset_actually_tears_down_a_real_async_pool(self, async_duckdb_engine: Any) -> None:
         """reset() empties a real async engine's pooled connections, not just the dict."""
         inner_pool = async_duckdb_engine._pool._pool
         # Prime the pool so there is observable state to tear down: check a
@@ -414,11 +415,13 @@ class _SlowDict(dict[str, Any]):
     is what makes these tests fail against an unlocked registry rather than only sometimes.
     """
 
+    @override
     def __contains__(self, key: object) -> bool:
         found = super().__contains__(key)
         time.sleep(0.001)
         return found
 
+    @override
     def values(self) -> Any:
         for value in super().values():
             time.sleep(0.001)
@@ -490,9 +493,11 @@ class _VanishingDict(dict[str, Any]):
     the wrong moment: ``in`` says yes, and indexing then finds nothing.
     """
 
+    @override
     def __contains__(self, key: object) -> bool:
         return True
 
+    @override
     def __getitem__(self, key: str) -> Any:
         raise KeyError(key)
 

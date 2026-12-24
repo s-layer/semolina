@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from semolina._compat import override
+
 from .dialect import Dialect
 from .exceptions import SemolinaEngineNotRegisteredError
 from .fields import Dimension, Fact, Field, Metric, OrderTerm
@@ -179,6 +181,7 @@ class Query:
         """The model class ``Model.query()`` bound this query to, or ``None``."""
         return self._model
 
+    @override
     def __repr__(self) -> str:
         """
         Return informative repr showing query state.
@@ -210,6 +213,7 @@ class Query:
             parts.append(f"using='{self._using}'")
         return f"<Query {' '.join(parts)}>"
 
+    @override
     def __eq__(self, other: object) -> bool:
         """
         Compare structurally, matching selected fields by identity.
@@ -241,6 +245,7 @@ class Query:
             and self._model is other._model
         )
 
+    @override
     def __hash__(self) -> int:
         """
         Hash the same parts :meth:`__eq__` compares, fields by identity.
@@ -304,7 +309,7 @@ class Query:
             raise ValueError("At least one metric must be provided")
 
         for f in fields:
-            if not isinstance(f, Metric):  # pyright: ignore[reportUnnecessaryIsInstance]
+            if not isinstance(f, Metric):
                 raise TypeError(
                     f"metrics() requires Metric fields, got {type(f).__name__}. "
                     f"Did you mean .dimensions()?"
@@ -352,7 +357,7 @@ class Query:
             raise ValueError("At least one dimension must be provided")
 
         for f in fields:
-            if not isinstance(f, Dimension | Fact):  # pyright: ignore[reportUnnecessaryIsInstance]
+            if not isinstance(f, Dimension | Fact):
                 raise TypeError(
                     f"dimensions() requires Dimension or Fact fields, "
                     f"got {type(f).__name__}. "
@@ -403,7 +408,7 @@ class Query:
         # Filter out None values
         non_none = [c for c in conditions if c is not None]
         for condition in non_none:
-            if not isinstance(condition, Predicate):  # pyright: ignore[reportUnnecessaryIsInstance]
+            if not isinstance(condition, Predicate):
                 msg = (
                     f"where() takes predicates such as Sales.country == 'US', "
                     f"got {type(condition).__name__}: {condition!r}."
@@ -449,7 +454,7 @@ class Query:
             raise ValueError("At least one field must be provided")
 
         for f in fields:
-            if not isinstance(f, Field | OrderTerm):  # pyright: ignore[reportUnnecessaryIsInstance]
+            if not isinstance(f, Field | OrderTerm):
                 raise TypeError(
                     f"order_by() requires Field or OrderTerm, got {type(f).__name__}. "
                     f"Use field.asc() or field.desc() for direction."
@@ -478,7 +483,7 @@ class Query:
                 <Query model=Sales limit=100>
         """
         # bool is a subclass of int, to the type checker too, but `LIMIT True` is not SQL.
-        if not isinstance(n, int) or isinstance(n, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
+        if not isinstance(n, int) or isinstance(n, bool):
             raise TypeError(f"limit() requires int, got {type(n).__name__}")
 
         if n <= 0:
@@ -509,7 +514,7 @@ class Query:
                 >>> Sales.query().metrics(Sales.revenue).using('warehouse')
                 <Query model=Sales metrics=['revenue'] using='warehouse'>
         """
-        if not isinstance(pool_name, str):  # pyright: ignore[reportUnnecessaryIsInstance]
+        if not isinstance(pool_name, str):
             raise TypeError(
                 f"using() requires engine name string, got {type(pool_name).__name__}. "
                 f"Register an engine first: semolina.register('name', create_engine(config))"

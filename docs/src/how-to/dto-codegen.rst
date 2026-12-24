@@ -534,7 +534,7 @@ field ``Any`` and writes the Arrow type into a comment above it rather than gues
    origin: Any
 
 The comment is the signal, not the annotation. ``Any`` satisfies a type checker by
-definition, so a DTO carrying one passes basedpyright strict while telling you nothing about
+definition, so a DTO carrying one passes a strict type check while telling you nothing about
 that column. Search the generated file for ``TODO:`` and replace each one with the type you
 want the column to arrive as.
 

@@ -29,15 +29,15 @@ repos:
 
   - repo: local
     hooks:
-      - id: basedpyright
-        name: basedpyright
-        entry: uv run basedpyright
+      - id: ty
+        name: Type checking (ty)
+        entry: uv run ty check
         language: system
-        types: [python]
+        types_or: [python, toml]
         pass_filenames: false
-      - id: basedpyright-jaffle-shop
-        name: basedpyright (jaffle-shop example)
-        entry: bash -c 'cd semolina-jaffle-shop && uv run basedpyright'
+      - id: ty-jaffle-shop
+        name: Type checking (ty, jaffle-shop example)
+        entry: bash -c 'cd semolina-jaffle-shop && uv run ty check'
         language: system
         # The library's signatures and the example's own config can break its types too.
         files: ^(src/|semolina-jaffle-shop/)

@@ -79,10 +79,6 @@ Test classes:
 - TestCancellationReachesTheDriver: the abort lands in the driver, mid-query
 - TestCancellationThroughAexecute: aexecute stays transparent, pool recovers
 """
-# Test-only: these tests reach the owned async pool's inner sync pool via
-# engine._pool._pool to assert checkin, and read the cursor's closed flag.
-# Scope-disable the private-access rule (intentionally not a `# type: ignore`).
-# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 

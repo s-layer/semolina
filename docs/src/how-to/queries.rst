@@ -71,7 +71,7 @@ Passing a non-``Metric`` field raises ``TypeError``:
        Sales.country
    )  # TypeError: metrics() requires Metric fields
 
-The builder's methods are typed, so a type checker such as pyright or mypy reports that
+The builder's methods are typed, so a type checker such as ty, pyright or mypy reports that
 line before it runs: ``.metrics()`` takes ``Metric`` fields, ``.dimensions()`` takes
 ``Dimension`` or ``Fact`` fields, and ``.limit()`` takes an ``int``.
 

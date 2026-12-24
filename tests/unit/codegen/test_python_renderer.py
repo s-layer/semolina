@@ -6,7 +6,7 @@ Converts IntrospectedView objects into formatted, importable Python source.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -99,7 +99,7 @@ class TestRenderViews:
         assert '"""' not in source
         namespace: dict[str, object] = {}
         exec(compile(source, "<generated>", "exec"), namespace)  # noqa: S102
-        assert namespace["SalesView"].revenue.description == "Total revenue"  # pyright: ignore[reportAttributeAccessIssue]
+        assert cast("Any", namespace["SalesView"]).revenue.description == "Total revenue"
 
     def test_field_without_description_no_docstring(self) -> None:
         """Field without description emits no docstring."""

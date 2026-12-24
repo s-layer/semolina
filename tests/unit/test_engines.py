@@ -7,6 +7,7 @@ module only pins which methods a backend must implement.
 
 from typing import Any
 
+from semolina._compat import override
 from semolina.engines.base import Engine
 from semolina.engines.sql import DuckDBDialect
 
@@ -27,6 +28,7 @@ class TestEngineABC:
         """Implementing the abstract set is enough; the constructor asks for nothing else."""
 
         class MinimalEngine(Engine):
+            @override
             def introspect(self, view_name: str) -> Any:
                 return view_name
 
@@ -51,6 +53,7 @@ class TestEngineSiblings:
         from semolina.engines.base import _EngineBase
 
         class MinimalEngine(Engine):
+            @override
             def introspect(self, view_name: str) -> Any:
                 return view_name
 

@@ -4,10 +4,6 @@ Shared fixtures for the codegen test package.
 Holds the data-fetch guard both ``test_annotation_check.py`` and ``test_cli.py`` use to make
 ``--check``'s "without executing a query for rows" runnable.
 """
-# Test-only: the guard allows DuckDB introspection's version query by its exact text, which
-# lives in a private constant of the engine module. Scope-disable the private-access rule
-# that triggers (intentionally not a `# type: ignore`).
-# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 

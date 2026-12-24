@@ -148,19 +148,19 @@ class TestNodesAreFrozen:
         """And cannot be modified."""
         node = And(left=Exact("a", 1), right=Gt("b", 2))
         with pytest.raises(AttributeError):
-            node.left = Exact("c", 3)  # type: ignore[misc]
+            node.left = Exact("c", 3)  # ty: ignore[invalid-assignment] -- frozen, so this must raise
 
     def test_or_is_frozen(self) -> None:
         """Or cannot be modified."""
         node = Or(left=Exact("a", 1), right=Exact("b", 2))
         with pytest.raises(AttributeError):
-            node.left = Exact("c", 3)  # type: ignore[misc]
+            node.left = Exact("c", 3)  # ty: ignore[invalid-assignment] -- frozen, so this must raise
 
     def test_not_is_frozen(self) -> None:
         """Not cannot be modified."""
         node = Not(inner=Exact("a", 1))
         with pytest.raises(AttributeError):
-            node.inner = Exact("b", 2)  # type: ignore[misc]
+            node.inner = Exact("b", 2)  # ty: ignore[invalid-assignment] -- frozen, so this must raise
 
     @pytest.mark.parametrize("cls", ALL_LOOKUPS)
     def test_lookup_frozen(self, cls: type[Lookup[object]]) -> None:
@@ -172,6 +172,6 @@ class TestNodesAreFrozen:
         """
         node = cls("field", ("lo", "hi"))
         with pytest.raises(AttributeError):
-            node.field_name = "other"  # type: ignore[misc]
+            node.field_name = "other"  # ty: ignore[invalid-assignment] -- frozen, so this must raise
         with pytest.raises(AttributeError):
-            node.value = "other"  # type: ignore[misc]
+            node.value = "other"  # ty: ignore[invalid-assignment] -- frozen, so this must raise

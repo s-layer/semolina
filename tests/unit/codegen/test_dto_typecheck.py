@@ -6,26 +6,26 @@ the errors, by running a weaker configuration, or by silently skipping when the 
 absent. Each of those reads green. So every assertion here is paired with something that
 shows the check *can* fail:
 
-* The type check asserts ``summary.errorCount``, never the process exit code. A file whose
-  errors are suppressed by a comment still exits 0, which is precisely the hole a
-  suppression would walk through.
+* The type check asserts the number of findings in ty's report, never the process exit
+  code. A file whose errors are suppressed by a comment still exits 0, which is precisely
+  the hole a suppression would walk through.
 * "No ignores" is asserted on the rendered string, not on the type checker, for the same
   reason: a suppressed error is invisible to the thing being asked.
-* A negative control -- a deliberately unannotated function -- must report a non-zero error
-  count. Without it a broken invocation would report zero errors forever.
+* A negative control -- a deliberately broken module -- must report findings. Without it a
+  broken invocation would report zero errors forever.
 * That same control also proves *which* configuration is in effect. It trips
-  ``reportUnknownVariableType``, a rule ``pyproject.toml`` disables, so the diagnostic could
-  not have come from Semolina's own config.
+  ``division-by-zero``, a rule ty leaves off by default and ``pyproject.toml`` does not turn
+  on, so the diagnostic could not have come from Semolina's own config.
 
 **The posture here deliberately differs from** ``python_renderer.ruff_available``. That guard
 degrades silently in shipped code, which is right for a formatter: unformatted source is
-still correct source. basedpyright here is a correctness proof, and a silent pass is the
-exact failure this module exists to prevent. So the ``skipif`` below exists only for a
-contributor who installed without the dev group, and
+still correct source. ty here is a correctness proof, and a silent pass is the exact failure
+this module exists to prevent. So the ``skipif`` below exists only for a contributor who
+installed without the dev group, and
 :func:`test_the_type_check_cannot_quietly_vanish_from_a_dev_environment` -- which carries no
-skip marker -- fails outright if the dev group is present and basedpyright is not. ``prek
-run --all-files`` already runs basedpyright over ``src`` and ``tests``, so its presence in
-the pipeline is established independently.
+skip marker -- fails outright if the dev group is present and ty is not. ``prek run
+--all-files`` already runs ty over ``src`` and ``tests``, so its presence in the pipeline is
+established independently.
 
 **Which claim each half carries.** The first half says the generated file is well typed. It
 says nothing about whether a user gets typed results *out* of it, which is what users need
@@ -33,41 +33,32 @@ says nothing about whether a user gets typed results *out* of it, which is what 
 ``.into(GeneratedDTO)`` and is made non-vacuous the same way, by a twin snippet claiming the
 wrong element type.
 
-**Which configuration both halves run under.** A dedicated ``pyrightconfig.json`` is written
-beside the files under analysis: ``typeCheckingMode = "strict"`` and no rule suppressions at
-all. That makes the claim literally *"passes stock strict"* rather than
-*"passes under Semolina's configuration"*, which disables eight ``report*`` rules
-(``reportPrivateUsage``, ``reportIncompatibleMethodOverride``, ``reportUnknownMemberType``,
-``reportUnknownVariableType``, ``reportUnknownArgumentType``, ``reportUnknownLambdaType``,
-``reportMissingTypeStubs``, ``reportUnknownParameterType``). That is only possible while the
-generated DTO imports nothing but ``pydantic``, ``decimal``, ``datetime`` and ``typing`` --
-:meth:`TestTheGeneratedDtoPassesStockStrict.test_the_generated_module_imports_only_the_strict_configs_reach`
+**Which configuration both halves run under.** A dedicated ``ty.toml`` is written beside the
+files under analysis, turning every ty rule on as an error (``typecheck.STRICT_CONFIG``).
+That makes the claim *"passes with every rule on"* rather than *"passes under Semolina's
+configuration"*, which turns on only some of the rules ty leaves off by default. That is
+only possible while the generated DTO imports nothing but ``pydantic``, ``decimal``,
+``datetime`` and ``typing`` --
+:meth:`TestTheGeneratedDtoPassesEveryRule.test_the_generated_module_imports_only_the_strict_configs_reach`
 turns that condition into a test, so the day it stops holding is a failure and not a
 silently weakened claim.
 
-The ``.into()`` half was expected to need Semolina's own config, on the grounds that
-inheriting it is what resolves the venv. ``--pythonpath sys.executable`` resolves the venv
-instead, so the ``.into()`` snippet runs under stock strict too: the stronger claim rather
-than the fallback.
-
-Four basedpyright subprocesses run in total, roughly half a second of analysis each. The
-reports are built once by module-scoped fixtures and asserted on by several tests, because
-the cost is the subprocess and not the assertion.
+Four ty subprocesses run in total. The reports are built once by module-scoped fixtures and
+asserted on by several tests, because the cost is the subprocess and not the assertion.
 """
 
 from __future__ import annotations
 
 import ast
 import importlib.util
-from typing import Any
 
 import pyarrow
 import pytest
 from typecheck import (
     DEV_GROUP_MARKERS,
     STRICT_REQUIRES_DEV_GROUP,
-    basedpyright_available,
-    rules,
+    Report,
+    ty_available,
     type_check,
 )
 
@@ -164,20 +155,25 @@ def _imported_modules(source: str) -> set[str]:
 
 
 _NON_STRICT_CONTROL = '''\
-"""A module that stock strict must reject."""
+"""A module that the strict configuration must reject."""
 
 
-def add(a, b: int) -> int:
-    """Add two numbers, one of them unannotated."""
-    return a + b
+def label(count: int) -> int:
+    """Return a label for a count, declared as the wrong type."""
+    return str(count)
+
+
+def ratio() -> float:
+    """Divide by a literal zero."""
+    return 1 / 0
 '''
 """
-The negative control: code that must fail stock strict.
+The negative control: code that must fail the strict configuration.
 
-Trips ``reportMissingParameterType`` on the unannotated ``a`` and, because ``a``'s type is
-unknown, ``reportUnknownVariableType`` on the return. The second rule is the discriminator:
-``pyproject.toml`` disables it, so a report containing it cannot have come from Semolina's
-configuration.
+Trips ``invalid-explicit-return`` on ``label``, a rule ty reports by default, and
+``division-by-zero`` on ``ratio``. The second rule is the discriminator: ty leaves it off by
+default and ``pyproject.toml`` does not turn it on, so a report containing it cannot have come
+from Semolina's configuration.
 """
 
 _INTO_SNIPPET = '''\
@@ -228,25 +224,23 @@ def generated_source() -> str:
 
 
 @pytest.fixture(scope="module")
-def strict_report(
-    tmp_path_factory: pytest.TempPathFactory, generated_source: str
-) -> dict[str, Any]:
+def strict_report(tmp_path_factory: pytest.TempPathFactory, generated_source: str) -> Report:
     """
-    Type-check the generated DTO on its own under stock strict.
+    Type-check the generated DTO on its own under the strict config.
 
     Args:
         tmp_path_factory: pytest's module-scoped temp directory factory.
         generated_source: The rendered DTO source.
 
     Returns:
-        basedpyright's report.
+        ty's report.
     """
     workdir = tmp_path_factory.mktemp("dto_strict")
     return type_check(workdir, {"generated_dto.py": generated_source}, "generated_dto.py")
 
 
 @pytest.fixture(scope="module")
-def control_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+def control_report(tmp_path_factory: pytest.TempPathFactory) -> Report:
     """
     Type-check the deliberately non-strict control through the same runner.
 
@@ -254,14 +248,14 @@ def control_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         tmp_path_factory: pytest's module-scoped temp directory factory.
 
     Returns:
-        basedpyright's report, which must not be clean.
+        ty's report, which must not be clean.
     """
     workdir = tmp_path_factory.mktemp("dto_control")
     return type_check(workdir, {"nonstrict.py": _NON_STRICT_CONTROL}, "nonstrict.py")
 
 
 @pytest.fixture(scope="module")
-def into_report(tmp_path_factory: pytest.TempPathFactory, generated_source: str) -> dict[str, Any]:
+def into_report(tmp_path_factory: pytest.TempPathFactory, generated_source: str) -> Report:
     """
     Type-check a snippet asserting ``.into()`` returns ``list[RevenueByCountry]``.
 
@@ -270,7 +264,7 @@ def into_report(tmp_path_factory: pytest.TempPathFactory, generated_source: str)
         generated_source: The rendered DTO source, imported by the snippet.
 
     Returns:
-        basedpyright's report.
+        ty's report.
     """
     workdir = tmp_path_factory.mktemp("dto_into")
     files = {
@@ -281,9 +275,7 @@ def into_report(tmp_path_factory: pytest.TempPathFactory, generated_source: str)
 
 
 @pytest.fixture(scope="module")
-def wrong_element_report(
-    tmp_path_factory: pytest.TempPathFactory, generated_source: str
-) -> dict[str, Any]:
+def wrong_element_report(tmp_path_factory: pytest.TempPathFactory, generated_source: str) -> Report:
     """
     Type-check the twin snippet that claims the wrong element type.
 
@@ -292,7 +284,7 @@ def wrong_element_report(
         generated_source: The rendered DTO source, imported by the snippet.
 
     Returns:
-        basedpyright's report, which must not be clean.
+        ty's report, which must not be clean.
     """
     workdir = tmp_path_factory.mktemp("dto_into_wrong")
     files = {
@@ -304,7 +296,7 @@ def wrong_element_report(
 
 def test_the_type_check_cannot_quietly_vanish_from_a_dev_environment() -> None:
     """
-    Fail loudly if the dev group is installed and basedpyright somehow is not.
+    Fail loudly if the dev group is installed and ty somehow is not.
 
     Every other test in this module is guarded by ``skipif``, which is right for a
     contributor who installed without the dev group and catastrophic if the tool ever
@@ -314,20 +306,20 @@ def test_the_type_check_cannot_quietly_vanish_from_a_dev_environment() -> None:
     """
     if not all(importlib.util.find_spec(name) is not None for name in DEV_GROUP_MARKERS):
         pytest.skip(f"none of {DEV_GROUP_MARKERS} present, so the dev group is genuinely absent")
-    assert basedpyright_available(), (
-        f"{DEV_GROUP_MARKERS} are installed, so the dev group is present, but basedpyright "
+    assert ty_available(), (
+        f"{DEV_GROUP_MARKERS} are installed, so the dev group is present, but ty "
         "is not importable. The generated-DTO type check would silently skip. Reinstall with "
         "`uv sync` rather than suppressing this."
     )
 
 
-@pytest.mark.skipif(not basedpyright_available(), reason=STRICT_REQUIRES_DEV_GROUP)
-class TestTheGeneratedDtoPassesStockStrict:
-    """The renderer's own output, analysed under strict with no rule suppressions."""
+@pytest.mark.skipif(not ty_available(), reason=STRICT_REQUIRES_DEV_GROUP)
+class TestTheGeneratedDtoPassesEveryRule:
+    """The renderer's own output, analysed with every ty rule as an error and no suppressions."""
 
-    def test_the_generated_dto_reports_zero_errors(self, strict_report: dict[str, Any]) -> None:
+    def test_the_generated_dto_reports_zero_errors(self, strict_report: Report) -> None:
         """The generated file is well typed, measured by error count rather than exit code."""
-        assert strict_report["summary"]["errorCount"] == 0, strict_report["generalDiagnostics"]
+        assert strict_report.error_count == 0, strict_report.diagnostics
 
     def test_the_generated_source_carries_no_suppression_comment(
         self, generated_source: str
@@ -341,6 +333,7 @@ class TestTheGeneratedDtoPassesStockStrict:
         """
         assert "type: ignore" not in generated_source
         assert "pyright: ignore" not in generated_source
+        assert "ty: ignore" not in generated_source
 
     def test_the_generated_module_imports_only_the_strict_configs_reach(
         self, generated_source: str
@@ -370,46 +363,42 @@ class TestTheGeneratedDtoPassesStockStrict:
         assert _imported_modules(generated_source) == _ALLOWED_GENERATED_IMPORTS
 
 
-@pytest.mark.skipif(not basedpyright_available(), reason=STRICT_REQUIRES_DEV_GROUP)
+@pytest.mark.skipif(not ty_available(), reason=STRICT_REQUIRES_DEV_GROUP)
 class TestTheTypeCheckHarnessCanFail:
     """The negative control: a runner that cannot fail proves nothing when it passes."""
 
-    def test_a_deliberately_unannotated_function_is_caught(
-        self, control_report: dict[str, Any]
-    ) -> None:
+    def test_a_deliberately_mistyped_return_is_caught(self, control_report: Report) -> None:
         """
         A broken invocation would report zero errors forever and read as success.
 
         The expected rule is a measured value rather than a guessed one.
         """
-        assert control_report["summary"]["errorCount"] > 0
-        assert "reportMissingParameterType" in rules(control_report)
+        assert control_report.error_count > 0
+        assert "invalid-explicit-return" in control_report.rules
 
-    def test_the_dedicated_strict_config_is_the_one_in_effect(
-        self, control_report: dict[str, Any]
-    ) -> None:
+    def test_the_dedicated_strict_config_is_the_one_in_effect(self, control_report: Report) -> None:
         """
-        Prove the analysis ran under stock strict rather than under Semolina's config.
+        Prove the analysis ran under the strict config rather than under Semolina's.
 
-        ``pyproject.toml`` sets ``reportUnknownVariableType = false``. basedpyright resolves
-        configuration from the working directory unless ``--project`` overrides it, and
-        pytest's working directory *is* the repo root -- so without the override this
-        diagnostic would be absent. Its presence is what separates "passes stock strict"
-        from "passes under a configuration that disables seven rules".
+        ty leaves ``division-by-zero`` off by default and ``pyproject.toml`` does not turn it
+        on. ty resolves configuration from the working directory unless ``--project``
+        overrides it, and pytest's working directory *is* the repo root -- so without the
+        override this diagnostic would be absent. Its presence is what separates "passes with
+        every rule on" from "passes under Semolina's selection of rules".
         """
-        assert "reportUnknownVariableType" in rules(control_report)
+        assert "division-by-zero" in control_report.rules
 
 
-@pytest.mark.skipif(not basedpyright_available(), reason=STRICT_REQUIRES_DEV_GROUP)
+@pytest.mark.skipif(not ty_available(), reason=STRICT_REQUIRES_DEV_GROUP)
 class TestIntoIsTypedAsAListOfTheGeneratedDto:
     """A user gets typed results out, not merely a typed file."""
 
-    def test_into_returns_a_list_of_the_generated_dto(self, into_report: dict[str, Any]) -> None:
+    def test_into_returns_a_list_of_the_generated_dto(self, into_report: Report) -> None:
         """``assert_type(cursor.into(RevenueByCountry), list[RevenueByCountry])`` holds."""
-        assert into_report["summary"]["errorCount"] == 0, into_report["generalDiagnostics"]
+        assert into_report.error_count == 0, into_report.diagnostics
 
     def test_a_wrong_element_type_is_an_error_not_a_silent_pass(
-        self, wrong_element_report: dict[str, Any]
+        self, wrong_element_report: Report
     ) -> None:
         """
         The twin snippet must fail, and fail for the right reason.
@@ -418,18 +407,18 @@ class TestIntoIsTypedAsAListOfTheGeneratedDto:
         are checked as well as the count, and checked exactly rather than by membership.
         Both reported rules are type mismatches reached from different directions --
         ``assert_type`` disagreeing with the inferred type, and the function's declared
-        ``list[str]`` return disagreeing with what it returns. ``reportMissingImports``
+        ``list[str]`` return disagreeing with what it returns. ``unresolved-import``
         appearing here instead would mean the harness never saw ``.into()`` at all, and an
         exact comparison is what refuses that substitution.
         """
-        assert wrong_element_report["summary"]["errorCount"] > 0
-        assert set(rules(wrong_element_report)) == {
-            "reportAssertTypeFailure",
-            "reportReturnType",
+        assert wrong_element_report.error_count > 0
+        assert set(wrong_element_report.rules) == {
+            "type-assertion-failure",
+            "invalid-explicit-return",
         }
 
     def test_the_wrong_element_diagnostic_names_the_type_the_checker_inferred(
-        self, wrong_element_report: dict[str, Any]
+        self, wrong_element_report: Report
     ) -> None:
         """
         The diagnostic itself states what ``.into()`` was seen to return.
@@ -438,6 +427,5 @@ class TestIntoIsTypedAsAListOfTheGeneratedDto:
         type from a check that passed, the failing twin prints it. ``assert_type`` was chosen
         over a bare annotated assignment for exactly this.
         """
-        diagnostics: list[dict[str, Any]] = wrong_element_report["generalDiagnostics"]
-        messages = [str(d["message"]) for d in diagnostics]
+        messages = [d.message for d in wrong_element_report.diagnostics]
         assert any("list[RevenueByCountry]" in message for message in messages), messages

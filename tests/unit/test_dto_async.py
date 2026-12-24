@@ -27,10 +27,6 @@ Test classes:
 - ``TestAsyncInto`` — ``.into()`` on the async side: the same pre-check and the same error.
 - ``TestAsyncIterIntoClose`` — teardown after a partially consumed stream.
 """
-# Test-only: these tests inspect cursor state such as `_reader` to prove the reader the
-# cursor hands out is the one it recorded. Scope-disable the private-access rule
-# (intentionally not a `# type: ignore`).
-# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 

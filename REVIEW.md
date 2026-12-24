@@ -20,7 +20,7 @@ Lead with the Important findings. If there are none, say so in one line.
 - The SQL semolina sends: each warehouse dialect (Snowflake semantic views, Databricks
   metric views, DuckDB semantic views) gets SQL it accepts and that means what the
   Python query says.
-- Types: basedpyright strict passes with no new `# type: ignore`, and the public API's
+- Types: ty passes with no new `# ty: ignore` that lacks a reason, and the public API's
   types say what the code does.
 - Docs: public API changes update the matching docs page, written with the
   semolina-docs-author skill, and docstring examples use `.. code-block:: python`.

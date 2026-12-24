@@ -18,7 +18,7 @@ Execution tests run against the in-memory DuckDB fixtures from ``tests/conftest.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -103,12 +103,12 @@ def _create_duckdb_engine(
 class TestSelectingMetrics:
     """``.metrics()`` selects metrics, and only metrics."""
 
-    def test_metrics_single_field(self):
+    def test_metrics_single_field(self) -> None:
         """One metric is selected, wrapped in the dialect's aggregate."""
         q = Sales.query().metrics(Sales.revenue)
         assert q.to_sql() == 'SELECT AGG("REVENUE") AS "revenue"\nFROM "SALES_VIEW"'
 
-    def test_metrics_multiple_fields(self):
+    def test_metrics_multiple_fields(self) -> None:
         """Several metrics are selected in the order given."""
         q = Sales.query().metrics(Sales.revenue, Sales.cost)
         assert (
@@ -116,7 +116,7 @@ class TestSelectingMetrics:
             == 'SELECT AGG("REVENUE") AS "revenue", AGG("COST") AS "cost"\nFROM "SALES_VIEW"'
         )
 
-    def test_metrics_accumulates(self):
+    def test_metrics_accumulates(self) -> None:
         """Two ``.metrics()`` calls accumulate: the result equals one call with both."""
         q = Sales.query().metrics(Sales.revenue).metrics(Sales.cost)
         assert q == Sales.query().metrics(Sales.revenue, Sales.cost)
@@ -125,17 +125,17 @@ class TestSelectingMetrics:
             == 'SELECT AGG("REVENUE") AS "revenue", AGG("COST") AS "cost"\nFROM "SALES_VIEW"'
         )
 
-    def test_metrics_rejects_dimension(self):
+    def test_metrics_rejects_dimension(self) -> None:
         """A dimension passed to ``.metrics()`` is refused, pointing at ``.dimensions()``."""
         with pytest.raises(TypeError, match=r"Did you mean \.dimensions\(\)\?"):
-            Sales.query().metrics(Sales.country)  # pyright: ignore[reportArgumentType]
+            Sales.query().metrics(cast("Any", Sales.country))
 
-    def test_metrics_rejects_fact(self):
+    def test_metrics_rejects_fact(self) -> None:
         """A fact passed to ``.metrics()`` is refused the same way."""
         with pytest.raises(TypeError, match=r"Did you mean \.dimensions\(\)\?"):
-            Sales.query().metrics(Sales.unit_price)  # pyright: ignore[reportArgumentType]
+            Sales.query().metrics(cast("Any", Sales.unit_price))
 
-    def test_metrics_empty_raises_error(self):
+    def test_metrics_empty_raises_error(self) -> None:
         """An empty call is refused rather than read as a no-op."""
         with pytest.raises(ValueError, match="At least one metric"):
             Sales.query().metrics()
@@ -149,7 +149,7 @@ class TestSelectingMetrics:
         ],
         ids=["one-call", "two-calls", "among-others"],
     )
-    def test_the_same_metric_twice_is_refused(self, build: Callable[[], object]):
+    def test_the_same_metric_twice_is_refused(self, build: Callable[[], object]) -> None:
         """
         A metric selected twice is refused where it is selected.
 
@@ -163,12 +163,12 @@ class TestSelectingMetrics:
 class TestSelectingDimensions:
     """``.dimensions()`` selects dimensions and facts, and groups by them."""
 
-    def test_dimensions_single_dimension(self):
+    def test_dimensions_single_dimension(self) -> None:
         """One dimension is selected and grouped by."""
         q = Sales.query().dimensions(Sales.country)
         assert q.to_sql() == 'SELECT "COUNTRY" AS "country"\nFROM "SALES_VIEW"\nGROUP BY ALL'
 
-    def test_dimensions_multiple_dimensions(self):
+    def test_dimensions_multiple_dimensions(self) -> None:
         """Several dimensions are selected in the order given."""
         q = Sales.query().dimensions(Sales.country, Sales.region)
         assert (
@@ -177,7 +177,7 @@ class TestSelectingDimensions:
             "GROUP BY ALL"
         )
 
-    def test_dimensions_accepts_fact(self):
+    def test_dimensions_accepts_fact(self) -> None:
         """A fact is selected through ``.dimensions()``."""
         q = Sales.query().dimensions(Sales.unit_price)
         assert q.to_sql() == 'SELECT "UNIT_PRICE" AS "unit_price"\nFROM "SALES_VIEW"\nGROUP BY ALL'
@@ -195,7 +195,7 @@ class TestSelectingDimensions:
     )
     def test_a_fact_query_groups_on_duckdb_as_on_the_warehouses(
         self, build: Callable[[], Any], expected: list[tuple[object, ...]]
-    ):
+    ) -> None:
         """
         A query with no metric returns each distinct row once on DuckDB too.
 
@@ -227,7 +227,7 @@ class TestSelectingDimensions:
     )
     def test_a_fact_groups_a_metric_on_duckdb_as_on_the_warehouses(
         self, build: Callable[[], Any], expected: list[tuple[object, ...]]
-    ):
+    ) -> None:
         """
         A fact selected beside a metric is a grouping column on DuckDB too.
 
@@ -239,12 +239,12 @@ class TestSelectingDimensions:
         """
         assert sorted(_rows_on_duckdb(build())) == expected
 
-    def test_dimensions_accumulates(self):
+    def test_dimensions_accumulates(self) -> None:
         """Two ``.dimensions()`` calls accumulate: the result equals one call with both."""
         q = Sales.query().dimensions(Sales.country).dimensions(Sales.region)
         assert q == Sales.query().dimensions(Sales.country, Sales.region)
 
-    def test_metrics_come_before_dimensions(self):
+    def test_metrics_come_before_dimensions(self) -> None:
         """The select list is metrics then dimensions, whichever was called first."""
         q = Sales.query().dimensions(Sales.country).metrics(Sales.revenue)
         assert (
@@ -253,12 +253,12 @@ class TestSelectingDimensions:
             "GROUP BY ALL"
         )
 
-    def test_dimensions_rejects_metric(self):
+    def test_dimensions_rejects_metric(self) -> None:
         """A metric passed to ``.dimensions()`` is refused, pointing at ``.metrics()``."""
         with pytest.raises(TypeError, match=r"Did you mean \.metrics\(\)\?"):
-            Sales.query().dimensions(Sales.revenue)  # pyright: ignore[reportArgumentType]
+            Sales.query().dimensions(cast("Any", Sales.revenue))
 
-    def test_dimensions_empty_raises_error(self):
+    def test_dimensions_empty_raises_error(self) -> None:
         """An empty call is refused rather than read as a no-op."""
         with pytest.raises(ValueError, match="At least one dimension"):
             Sales.query().dimensions()
@@ -272,7 +272,9 @@ class TestSelectingDimensions:
         ],
         ids=["one-call", "two-calls", "fact"],
     )
-    def test_the_same_dimension_twice_is_refused(self, build: Callable[[], object], name: str):
+    def test_the_same_dimension_twice_is_refused(
+        self, build: Callable[[], object], name: str
+    ) -> None:
         """A dimension or fact selected twice is refused the same way a metric is."""
         with pytest.raises(ValueError, match=f"'{name}' is selected twice"):
             build()
@@ -281,7 +283,7 @@ class TestSelectingDimensions:
 class TestFiltering:
     """``.where()`` takes predicates, ANDs them together, and ignores ``None``."""
 
-    def test_filter_single_predicate(self):
+    def test_filter_single_predicate(self) -> None:
         """One predicate becomes the WHERE clause."""
         q = Sales.query().metrics(Sales.revenue).where(Sales.country == "US")
         assert (
@@ -289,13 +291,13 @@ class TestFiltering:
             == 'SELECT AGG("REVENUE") AS "revenue"\nFROM "SALES_VIEW"\nWHERE "COUNTRY" = \'US\''
         )
 
-    def test_filter_accepts_a_predicate_built_directly(self):
+    def test_filter_accepts_a_predicate_built_directly(self) -> None:
         """A lookup built by hand filters exactly as the field operator does."""
         by_operator = Sales.query().metrics(Sales.revenue).where(Sales.country == "US")
         by_hand = Sales.query().metrics(Sales.revenue).where(Exact("country", "US"))
         assert by_hand.to_sql() == by_operator.to_sql()
 
-    def test_filter_combines_with_and(self):
+    def test_filter_combines_with_and(self) -> None:
         """Two ``.where()`` calls AND together, in call order."""
         q = (
             Sales.query()
@@ -308,7 +310,7 @@ class TestFiltering:
             "WHERE (\"COUNTRY\" = 'US' AND \"REGION\" = 'West')"
         )
 
-    def test_a_metric_filter_applies_after_aggregation(self):
+    def test_a_metric_filter_applies_after_aggregation(self) -> None:
         """A metric condition is ``HAVING`` on the wrapped metric, not ``WHERE`` (D4)."""
         q = (
             Sales.query()
@@ -321,7 +323,7 @@ class TestFiltering:
             'WHERE "COUNTRY" = \'US\'\nHAVING AGG("REVENUE") > 1000'
         )
 
-    def test_filter_varargs_and_together(self):
+    def test_filter_varargs_and_together(self) -> None:
         """Several predicates in one call AND together, the same as separate calls."""
         one_call = (
             Sales.query().metrics(Sales.revenue).where(Sales.country == "US", Gt("revenue", 1000))
@@ -334,7 +336,7 @@ class TestFiltering:
         )
         assert one_call.to_sql() == two_calls.to_sql()
 
-    def test_filter_composed_operators(self):
+    def test_filter_composed_operators(self) -> None:
         """An OR tree is rendered as one parenthesised condition."""
         q = (
             Sales.query()
@@ -346,7 +348,7 @@ class TestFiltering:
             "WHERE (\"COUNTRY\" = 'US' OR \"COUNTRY\" = 'CA')"
         )
 
-    def test_filter_varargs_with_none(self):
+    def test_filter_varargs_with_none(self) -> None:
         """``None`` among the predicates is skipped, not rendered."""
         q = (
             Sales.query()
@@ -360,7 +362,7 @@ class TestFiltering:
     @pytest.mark.parametrize(
         "args", [(None,), (), (None, None, None)], ids=["none", "empty", "nones"]
     )
-    def test_filter_with_nothing_is_the_same_query(self, args: tuple[None, ...]):
+    def test_filter_with_nothing_is_the_same_query(self, args: tuple[None, ...]) -> None:
         """``where(None)``, ``where()`` and all-``None`` return the very same query."""
         q = Sales.query().metrics(Sales.revenue)
         assert q.where(*args) is q
@@ -374,7 +376,7 @@ class TestFiltering:
         ],
         ids=["sql-string", "bare-field", "bool"],
     )
-    def test_filter_refuses_a_non_predicate_at_the_call(self, condition: Any, named: str):
+    def test_filter_refuses_a_non_predicate_at_the_call(self, condition: Any, named: str) -> None:
         """
         ``.where()`` raises ``TypeError`` itself, naming what it was given.
 
@@ -385,17 +387,17 @@ class TestFiltering:
         with pytest.raises(TypeError, match=rf"where\(\).*{named}"):
             query.where(condition)
 
-    def test_filter_refuses_a_non_predicate_among_predicates(self):
+    def test_filter_refuses_a_non_predicate_among_predicates(self) -> None:
         """A bad value is refused wherever it sits among the arguments."""
         query = Sales.query().metrics(Sales.revenue)
         with pytest.raises(TypeError, match=r"where\(\).*str"):
-            query.where(Sales.country == "US", "revenue > 10")  # pyright: ignore[reportArgumentType]
+            query.where(Sales.country == "US", cast("Any", "revenue > 10"))
 
 
 class TestOrdering:
     """``.order_by()`` takes fields or ``asc()``/``desc()`` terms and accumulates."""
 
-    def test_order_by_bare_field_is_ascending(self):
+    def test_order_by_bare_field_is_ascending(self) -> None:
         """A bare field sorts ascending."""
         q = Sales.query().metrics(Sales.revenue).order_by(Sales.revenue)
         assert (
@@ -403,13 +405,13 @@ class TestOrdering:
             == 'SELECT AGG("REVENUE") AS "revenue"\nFROM "SALES_VIEW"\nORDER BY AGG("REVENUE") ASC'
         )
 
-    def test_order_by_bare_field_equals_explicit_asc(self):
+    def test_order_by_bare_field_equals_explicit_asc(self) -> None:
         """``order_by(field)`` renders exactly as ``order_by(field.asc())``."""
         bare = Sales.query().metrics(Sales.revenue).order_by(Sales.revenue)
         explicit = Sales.query().metrics(Sales.revenue).order_by(Sales.revenue.asc())
         assert bare.to_sql() == explicit.to_sql()
 
-    def test_order_by_descending(self):
+    def test_order_by_descending(self) -> None:
         """``desc()`` sorts descending."""
         q = Sales.query().metrics(Sales.revenue).order_by(Sales.revenue.desc())
         assert (
@@ -425,7 +427,7 @@ class TestOrdering:
         ],
         ids=["desc-nulls-first", "asc-nulls-last"],
     )
-    def test_order_by_with_nulls_placement(self, term: Any, rendered: str):
+    def test_order_by_with_nulls_placement(self, term: Any, rendered: str) -> None:
         """A NULLS placement is rendered after the direction."""
         q = Sales.query().dimensions(Sales.country).order_by(term)
         assert (
@@ -433,7 +435,7 @@ class TestOrdering:
             == f'SELECT "COUNTRY" AS "country"\nFROM "SALES_VIEW"\nGROUP BY ALL\n{rendered}'
         )
 
-    def test_order_by_mixes_fields_and_terms_in_order(self):
+    def test_order_by_mixes_fields_and_terms_in_order(self) -> None:
         """Mixed terms keep their order, direction and NULLS placement each."""
         q = (
             Sales.query()
@@ -445,17 +447,17 @@ class TestOrdering:
             '\nORDER BY AGG("REVENUE") DESC NULLS FIRST, "COUNTRY" ASC, "REGION" ASC'
         )
 
-    def test_order_by_accumulates(self):
+    def test_order_by_accumulates(self) -> None:
         """Two ``.order_by()`` calls accumulate: the result equals one call with both."""
         q = Sales.query().metrics(Sales.revenue).order_by(Sales.revenue).order_by(Sales.country)
         assert q == Sales.query().metrics(Sales.revenue).order_by(Sales.revenue, Sales.country)
 
-    def test_order_by_rejects_non_field(self):
+    def test_order_by_rejects_non_field(self) -> None:
         """A column name as a string is refused; fields are the only way to name a column."""
         with pytest.raises(TypeError, match="requires Field"):
-            Sales.query().order_by("revenue")  # pyright: ignore[reportArgumentType]
+            Sales.query().order_by(cast("Any", "revenue"))
 
-    def test_order_by_empty_raises_error(self):
+    def test_order_by_empty_raises_error(self) -> None:
         """An empty call is refused rather than read as a no-op."""
         with pytest.raises(ValueError, match="At least one field"):
             Sales.query().order_by()
@@ -464,24 +466,24 @@ class TestOrdering:
 class TestLimit:
     """``.limit()`` takes a positive integer."""
 
-    def test_limit_positive_integer(self):
+    def test_limit_positive_integer(self) -> None:
         """The limit is rendered last."""
         q = Sales.query().metrics(Sales.revenue).limit(100)
         assert q.to_sql() == 'SELECT AGG("REVENUE") AS "revenue"\nFROM "SALES_VIEW"\nLIMIT 100'
 
     @pytest.mark.parametrize("value", [0, -10])
-    def test_limit_rejects_non_positive(self, value: int):
+    def test_limit_rejects_non_positive(self, value: int) -> None:
         """Zero and negative limits are refused."""
         with pytest.raises(ValueError, match="positive integer"):
             Sales.query().limit(value)
 
-    def test_limit_rejects_float(self):
+    def test_limit_rejects_float(self) -> None:
         """A float is refused rather than truncated."""
         with pytest.raises(TypeError, match="requires int"):
-            Sales.query().limit(3.14)  # pyright: ignore[reportArgumentType]
+            Sales.query().limit(cast("Any", 3.14))
 
     @pytest.mark.parametrize("value", [True, False])
-    def test_limit_rejects_bool(self, value: bool):
+    def test_limit_rejects_bool(self, value: bool) -> None:
         """A bool is an ``int`` to Python and to the type checker, but ``LIMIT True`` is not SQL."""
         with pytest.raises(TypeError, match="requires int"):
             Sales.query().limit(value)
@@ -490,11 +492,11 @@ class TestLimit:
 class TestImmutability:
     """Every builder method returns a new query and leaves the one it was called on alone."""
 
-    def test_query_is_frozen(self):
+    def test_query_is_frozen(self) -> None:
         """Assigning to a query raises."""
         q = Sales.query()
         with pytest.raises(AttributeError):
-            q.anything = 1  # pyright: ignore[reportAttributeAccessIssue]
+            q.anything = 1  # ty: ignore[invalid-assignment] -- frozen, so this must raise
 
     @pytest.mark.parametrize(
         "derive",
@@ -508,7 +510,7 @@ class TestImmutability:
         ],
         ids=["metrics", "dimensions", "where", "order_by", "limit", "using"],
     )
-    def test_deriving_a_query_leaves_the_original_unchanged(self, derive: Any):
+    def test_deriving_a_query_leaves_the_original_unchanged(self, derive: Any) -> None:
         """The derived query differs; the original still renders and compares as before."""
         base = Sales.query().metrics(Sales.revenue)
         before = base.to_sql()
@@ -520,7 +522,7 @@ class TestImmutability:
         assert base.to_sql() == before
         assert base == Sales.query().metrics(Sales.revenue)
 
-    def test_full_method_chain(self):
+    def test_full_method_chain(self) -> None:
         """Every builder method composes into one statement, each clause in its place."""
         q = (
             Sales.query()
@@ -544,17 +546,17 @@ class TestImmutability:
 class TestValidation:
     """A query that selects nothing cannot be rendered or executed."""
 
-    def test_empty_query_cannot_be_rendered(self):
+    def test_empty_query_cannot_be_rendered(self) -> None:
         """``to_sql()`` on an empty query raises, naming what is missing."""
         with pytest.raises(ValueError, match="at least one metric or dimension"):
             Sales.query().to_sql()
 
-    def test_empty_query_cannot_be_executed(self):
+    def test_empty_query_cannot_be_executed(self) -> None:
         """``execute()`` raises the same error before looking for an engine."""
         with pytest.raises(ValueError, match="must select at least one metric or dimension"):
             Sales.query().execute()
 
-    def test_an_engine_refuses_an_empty_query_before_checking_out(self, duckdb_pool: Any):
+    def test_an_engine_refuses_an_empty_query_before_checking_out(self, duckdb_pool: Any) -> None:
         """
         ``Engine.execute()`` called directly raises the same ``ValueError``.
 
@@ -580,7 +582,7 @@ class TestValidation:
         ],
         ids=["metrics", "dimensions", "both"],
     )
-    def test_a_query_selecting_something_renders(self, build: Any):
+    def test_a_query_selecting_something_renders(self, build: Any) -> None:
         """A metric, a dimension, or both is enough."""
         assert build().to_sql().startswith("SELECT ")
 
@@ -588,21 +590,21 @@ class TestValidation:
 class TestUsing:
     """``.using()`` names the engine a query executes on."""
 
-    def test_using_with_non_string_raises(self):
+    def test_using_with_non_string_raises(self) -> None:
         """Only an engine name is accepted."""
         q = Sales.query().metrics(Sales.revenue)
         with pytest.raises(TypeError, match="requires engine name string"):
-            q.using(123)  # pyright: ignore[reportArgumentType]
+            q.using(cast("Any", 123))
         with pytest.raises(TypeError, match="requires engine name string"):
-            q.using(None)  # pyright: ignore[reportArgumentType]
+            q.using(cast("Any", None))
 
-    def test_using_can_be_called_anywhere_in_chain(self):
+    def test_using_can_be_called_anywhere_in_chain(self) -> None:
         """Where ``.using()`` sits in the chain makes no difference."""
         first = Sales.query().using("warehouse").metrics(Sales.revenue)
         last = Sales.query().metrics(Sales.revenue).using("warehouse")
         assert first == last
 
-    def test_query_keyword_equals_using(self):
+    def test_query_keyword_equals_using(self) -> None:
         """``Model.query(using=...)`` is ``Model.query().using(...)``."""
         assert Sales.query(using="warehouse") == Sales.query().using("warehouse")
 
@@ -610,7 +612,7 @@ class TestUsing:
 class TestFieldOwnership:
     """A query built from one model refuses another model's fields."""
 
-    def test_cannot_mix_different_model_fields_in_metrics(self):
+    def test_cannot_mix_different_model_fields_in_metrics(self) -> None:
         """A metric from another model is refused."""
 
         class Orders(SemanticView, view="orders"):
@@ -619,7 +621,7 @@ class TestFieldOwnership:
         with pytest.raises(TypeError, match="different models"):
             Sales.query().metrics(Sales.revenue, Orders.total)
 
-    def test_cannot_mix_different_model_fields_in_dimensions(self):
+    def test_cannot_mix_different_model_fields_in_dimensions(self) -> None:
         """A dimension from another model is refused."""
 
         class Orders(SemanticView, view="orders"):
@@ -632,7 +634,7 @@ class TestFieldOwnership:
 class TestExecute:
     """``.execute()`` resolves an engine and returns a cursor over the aggregated rows."""
 
-    def test_execute_returns_semolina_cursor(self, duckdb_pool: Any):
+    def test_execute_returns_semolina_cursor(self, duckdb_pool: Any) -> None:
         """The cursor yields the aggregate: 1000 + 2000 + 500."""
         cursor = Sales.query().metrics(Sales.revenue).execute()
 
@@ -641,7 +643,7 @@ class TestExecute:
         assert rows == [Row({"revenue": 3500})]
         cursor.close()
 
-    def test_execute_groups_by_the_dimension(self, duckdb_pool: Any):
+    def test_execute_groups_by_the_dimension(self, duckdb_pool: Any) -> None:
         """Rows arrive one per group, readable by attribute and by key."""
         cursor = Sales.query().metrics(Sales.revenue).dimensions(Sales.country).execute()
         rows = cursor.fetchall_rows()
@@ -661,7 +663,7 @@ class TestExecute:
     )
     def test_a_wildcard_in_a_lookup_value_is_matched_literally(
         self, duckdb_pool: Any, predicate: Callable[[], Any], countries: set[str]
-    ):
+    ) -> None:
         """
         On the extension, ``startswith("U_")`` finds no ``US``; ``like("U_")`` does.
 
@@ -680,7 +682,7 @@ class TestExecute:
 
         assert {row.country for row in rows} == countries
 
-    def test_iterating_the_cursor_yields_the_rows(self, duckdb_pool: Any):
+    def test_iterating_the_cursor_yields_the_rows(self, duckdb_pool: Any) -> None:
         """``for row in cursor`` yields the same aggregated rows ``fetchall_rows()`` would."""
         cursor = Sales.query().metrics(Sales.revenue).dimensions(Sales.country).execute()
         streamed = {(row.country, row.revenue) for row in cursor}
@@ -688,7 +690,7 @@ class TestExecute:
 
         assert streamed == {("US", 1500), ("CA", 2000)}
 
-    def test_execute_orders_the_rows(self, duckdb_pool: Any):
+    def test_execute_orders_the_rows(self, duckdb_pool: Any) -> None:
         """``order_by`` reaches the warehouse: revenue ascending puts US first."""
         cursor = (
             Sales.query()
@@ -702,7 +704,7 @@ class TestExecute:
 
         assert [(row.country, row.revenue) for row in rows] == [("US", 1500), ("CA", 2000)]
 
-    def test_execute_with_cost_and_limit(self, duckdb_pool: Any):
+    def test_execute_with_cost_and_limit(self, duckdb_pool: Any) -> None:
         """Several metrics come back per group, and a generous limit keeps every group."""
         cursor = (
             Sales.query()
@@ -729,7 +731,7 @@ class TestExecute:
     )
     def test_execute_empty_vs_nonempty(
         self, table_data: list[tuple[int, int, int, str, str, int]], expected: list[Row]
-    ):
+    ) -> None:
         """``fetchall_rows()`` is empty for no data, and the aggregated rows otherwise."""
         import semolina
 
@@ -745,18 +747,18 @@ class TestExecute:
             semolina.unregister("sized_test")
             engine.dispose()
 
-    def test_execute_no_engine_raises(self):
+    def test_execute_no_engine_raises(self) -> None:
         """With nothing registered, execution says so."""
         with pytest.raises(ValueError, match="No engine registered"):
             Sales.query().metrics(Sales.revenue).execute()
 
-    def test_execute_wrong_engine_name_raises(self, duckdb_pool: Any):
+    def test_execute_wrong_engine_name_raises(self, duckdb_pool: Any) -> None:
         """A name nothing is registered under is refused by name."""
         q = Sales.query().metrics(Sales.revenue).using("other")
         with pytest.raises(ValueError, match="No engine registered with name 'other'"):
             q.execute()
 
-    def test_execute_lazy_resolution(self):
+    def test_execute_lazy_resolution(self) -> None:
         """The engine is resolved at ``execute()``, not when the query is built."""
         import semolina
 
@@ -771,7 +773,7 @@ class TestExecute:
             semolina.unregister("later")
             engine.dispose()
 
-    def test_one_query_runs_on_different_engines(self):
+    def test_one_query_runs_on_different_engines(self) -> None:
         """The same query object, pointed at two engines, returns each engine's data."""
         import semolina
 
@@ -795,7 +797,9 @@ class TestExecute:
             prod.dispose()
             test.dispose()
 
-    def test_filtering_on_an_unselected_dimension_keeps_the_selected_grain(self, duckdb_pool: Any):
+    def test_filtering_on_an_unselected_dimension_keeps_the_selected_grain(
+        self, duckdb_pool: Any
+    ) -> None:
         """
         A filter narrows the rows; it does not change what one row means.
 
@@ -819,7 +823,7 @@ class TestExecute:
             Row({"region": "West", "revenue": 3000}),
         ]
 
-    def test_a_dimension_filter_and_a_metric_filter_compose(self, duckdb_pool: Any):
+    def test_a_dimension_filter_and_a_metric_filter_compose(self, duckdb_pool: Any) -> None:
         """
         The dimension filter applies before aggregation and the metric filter after it.
 
@@ -839,7 +843,7 @@ class TestExecute:
 
     def test_filtering_on_an_unselected_metric_returns_only_the_selected_columns(
         self, duckdb_pool: Any
-    ):
+    ) -> None:
         """Cost is requested to filter on, and is not returned: US cost is 150, CA 200."""
         cursor = (
             Sales.query()
@@ -855,7 +859,7 @@ class TestExecute:
 
     def test_ordering_by_an_unselected_metric_returns_only_the_selected_columns(
         self, duckdb_pool: Any
-    ):
+    ) -> None:
         """Cost descending puts CA (200) before US (150), and cost is not a column."""
         cursor = (
             Sales.query()
@@ -872,7 +876,7 @@ class TestExecute:
             Row({"revenue": 1500, "country": "US"}),
         ]
 
-    def test_a_source_override_returns_under_the_field_name(self, duckdb_pool: Any):
+    def test_a_source_override_returns_under_the_field_name(self, duckdb_pool: Any) -> None:
         """The member is requested by ``source=``, and the row key is the Python name."""
 
         class Renamed(SemanticView, view="sales_view"):
@@ -895,7 +899,7 @@ class TestExecute:
 class TestModelCentricWorkflow:
     """Integration test demonstrating the complete model-centric workflow."""
 
-    def test_model_centric_workflow_complete(self):
+    def test_model_centric_workflow_complete(self) -> None:
         """
         Demonstrate complete workflow.
 
@@ -1047,12 +1051,12 @@ class TestQueryShorthand:
     def test_shorthand_rejects_dimension_as_metric(self) -> None:
         """A dimension in ``metrics=`` is refused as ``.metrics()`` would refuse it."""
         with pytest.raises(TypeError, match=r"Did you mean \.dimensions\(\)"):
-            Sales.query(metrics=[Sales.region])  # type: ignore[reportArgumentType]
+            Sales.query(metrics=cast("Any", [Sales.region]))
 
     def test_shorthand_rejects_metric_as_dimension(self) -> None:
         """A metric in ``dimensions=`` is refused as ``.dimensions()`` would refuse it."""
         with pytest.raises(TypeError, match=r"Did you mean \.metrics\(\)"):
-            Sales.query(dimensions=[Sales.revenue])  # type: ignore[reportArgumentType]
+            Sales.query(dimensions=cast("Any", [Sales.revenue]))
 
     def test_shorthand_rejects_cross_model_field(self) -> None:
         """Another model's field is refused."""
@@ -1066,7 +1070,7 @@ class TestQueryShorthand:
     def test_shorthand_keyword_only(self) -> None:
         """Fields cannot be passed positionally."""
         with pytest.raises(TypeError):
-            Sales.query([Sales.revenue])  # type: ignore[call-arg]
+            Sales.query([Sales.revenue])  # ty: ignore[too-many-positional-arguments] -- must raise
 
 
 class TestFieldBearingEqualityIsIdentityBased:

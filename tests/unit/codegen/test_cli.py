@@ -1175,8 +1175,8 @@ class TestPathNormalization:
 
         captured: dict[str, str] = {}
 
-        def _fake_create_engine(config: object) -> MagicMock:
-            captured["database"] = config.database  # type: ignore[attr-defined]
+        def _fake_create_engine(config: Any) -> MagicMock:
+            captured["database"] = config.database
             engine = MagicMock()
             engine.introspect.side_effect = SystemExit(0)  # short-circuit codegen
             return engine

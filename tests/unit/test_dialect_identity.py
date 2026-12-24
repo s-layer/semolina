@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 from semolina import Dimension, Metric, SemanticView
+from semolina._compat import override
 from semolina.dialect import Dialect, resolve_dialect
 from semolina.engines.sql import (
     DatabricksDialect,
@@ -78,6 +79,7 @@ def test_to_sql_renders_a_custom_dialect_instance() -> None:
     """A subclass's own rendering shows in the preview, with no engine registered."""
 
     class TaggedMetrics(SnowflakeDialect):
+        @override
         def wrap_metric(self, field_name: str) -> str:
             return f"TAGGED({field_name})"
 

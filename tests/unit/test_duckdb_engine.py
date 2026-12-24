@@ -9,14 +9,8 @@ a ``connect`` event listener on the pool, so these tests build a
 real in-memory DuckDB Engine via ``create_engine(DuckDBConfig(...))`` and
 introspect a real semantic view rather than monkeypatching the native module.
 
-The fixtures reach the pool through ``engine._pool`` for teardown; the
-per-rule scope-disable below keeps basedpyright strict quiet on that private
-access without a ``# type: ignore``.
+The fixtures reach the pool through ``engine._pool`` for teardown.
 """
-# Test-only: the introspection fixtures reach the owned pool via engine._pool
-# for close_pool teardown. Scope-disable the private-access rule that triggers
-# (intentionally not a `# type: ignore`).
-# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 

@@ -22,7 +22,7 @@ class TestDialectEnum:
         """The string from a config file is the member, and compares equal to it."""
         assert Dialect(name) == name
 
-    def test_invalid_raises_value_error(self):
+    def test_invalid_raises_value_error(self) -> None:
         """Dialect('invalid') raises ValueError."""
         with pytest.raises(ValueError):
             Dialect("invalid")
@@ -31,42 +31,42 @@ class TestDialectEnum:
 class TestResolveDialect:
     """Tests for the resolve_dialect() function."""
 
-    def test_resolve_snowflake_string(self):
+    def test_resolve_snowflake_string(self) -> None:
         """resolve_dialect('snowflake') returns SnowflakeDialect instance."""
         result = resolve_dialect("snowflake")
         assert isinstance(result, SnowflakeDialect)
 
-    def test_resolve_databricks_enum(self):
+    def test_resolve_databricks_enum(self) -> None:
         """resolve_dialect(Dialect.DATABRICKS) returns DatabricksDialect instance."""
         result = resolve_dialect(Dialect.DATABRICKS)
         assert isinstance(result, DatabricksDialect)
 
-    def test_resolve_snowflake_enum(self):
+    def test_resolve_snowflake_enum(self) -> None:
         """resolve_dialect(Dialect.SNOWFLAKE) returns SnowflakeDialect instance."""
         result = resolve_dialect(Dialect.SNOWFLAKE)
         assert isinstance(result, SnowflakeDialect)
 
-    def test_resolve_databricks_string(self):
+    def test_resolve_databricks_string(self) -> None:
         """resolve_dialect('databricks') returns DatabricksDialect instance."""
         result = resolve_dialect("databricks")
         assert isinstance(result, DatabricksDialect)
 
-    def test_resolve_duckdb_string(self):
+    def test_resolve_duckdb_string(self) -> None:
         """resolve_dialect('duckdb') returns DuckDBDialect instance."""
         result = resolve_dialect("duckdb")
         assert isinstance(result, DuckDBDialect)
 
-    def test_resolve_duckdb_enum(self):
+    def test_resolve_duckdb_enum(self) -> None:
         """resolve_dialect(Dialect.DUCKDB) returns DuckDBDialect instance."""
         result = resolve_dialect(Dialect.DUCKDB)
         assert isinstance(result, DuckDBDialect)
 
-    def test_resolve_invalid_raises_value_error(self):
+    def test_resolve_invalid_raises_value_error(self) -> None:
         """resolve_dialect('invalid') raises ValueError."""
         with pytest.raises(ValueError):
             resolve_dialect("invalid")
 
-    def test_resolve_returns_new_instance_each_time(self):
+    def test_resolve_returns_new_instance_each_time(self) -> None:
         """Each call to resolve_dialect returns a fresh instance."""
         d1 = resolve_dialect("snowflake")
         d2 = resolve_dialect("snowflake")

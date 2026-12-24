@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+from semolina._compat import override
 from semolina.engines.base import Engine, _translate_introspection_errors
 
 if TYPE_CHECKING:
@@ -260,6 +261,7 @@ class DatabricksEngine(Engine):
         {"description", "label", "synonyms", "semantic_format"}
     )
 
+    @override
     def introspect(self, view_name: str) -> IntrospectedView:
         """
         Introspect a Databricks metric view and return its intermediate representation.

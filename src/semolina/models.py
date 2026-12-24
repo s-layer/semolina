@@ -10,6 +10,8 @@ import types
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from semolina._compat import override
+
 from .fields import RESERVED_FIELD_NAMES, Dimension, Fact, Field, Metric
 
 if TYPE_CHECKING:
@@ -24,6 +26,7 @@ __all__ = [
 class SemanticViewMeta(type):
     """Metaclass for SemanticView that enforces immutability after creation."""
 
+    @override
     def __repr__(cls) -> str:
         """
         Return informative repr for SemanticView subclasses.
@@ -50,6 +53,7 @@ class SemanticViewMeta(type):
             parts.append(f"facts={facts}")
         return f"<SemanticView '{cls.__name__}' {' '.join(parts)}>"
 
+    @override
     def __setattr__(cls, name: str, value: Any) -> None:
         """
         Prevent modification of model classes after creation.

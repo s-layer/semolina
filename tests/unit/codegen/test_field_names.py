@@ -14,6 +14,7 @@ helper fails every case on its own instead of failing the module at collection.
 from __future__ import annotations
 
 import ast
+from typing import Any, cast
 
 import pytest
 
@@ -343,7 +344,7 @@ class TestRenderedNames:
 
         model = namespace["Dated"]
         assert isinstance(model, type)
-        assert {name: f.source for name, f in model._fields.items()} == {
+        assert {name: f.source for name, f in cast("Any", model)._fields.items()} == {
             "datetime_": "datetime",
             "sold": None,
         }

@@ -19,10 +19,6 @@ Test classes:
 - TestUsingResolvesPerRegistry: .using() against two separate stores
 - TestPublicAsyncExports: the async surface is reachable from ``import semolina``
 """
-# Test-only: the tests reach the owned async pool's inner sync pool via
-# engine._pool._pool to assert checkout/checkin. Scope-disable the
-# private-access rule (intentionally not a `# type: ignore`).
-# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 

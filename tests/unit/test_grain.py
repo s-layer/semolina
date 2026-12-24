@@ -9,13 +9,16 @@ against a calendar oracle by the warehouse tests in ``tests/integration/test_que
 from __future__ import annotations
 
 import datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import pytest
 
 from semolina import Dimension, Fact, Metric, SemanticView
 from semolina.fields import GRAINS, GrainedDimension
 from semolina.filters import Exact
+
+if TYPE_CHECKING:
+    from semolina.fields import Grain
 
 
 class Orders(SemanticView, view="orders"):
@@ -32,7 +35,7 @@ class Orders(SemanticView, view="orders"):
 class TestGrain:
     """What ``grain()`` returns, and what it refuses."""
 
-    def test_returns_a_dimension_named_for_the_grain(self):
+    def test_returns_a_dimension_named_for_the_grain(self) -> None:
         """A dimension of the same model, named ``<field>__<unit>``."""
         week = Orders.ordered_at.grain("week")
         assert isinstance(week, GrainedDimension)
@@ -43,7 +46,7 @@ class TestGrain:
         assert week.unit == "week"
         assert repr(week) == "Dimension('ordered_at').grain('week')"
 
-    def test_same_unit_gives_the_same_object(self):
+    def test_same_unit_gives_the_same_object(self) -> None:
         """So a query refuses it twice, as it refuses any field selected twice."""
         assert Orders.ordered_at.grain("month") is Orders.ordered_at.grain("month")
         with pytest.raises(ValueError, match="selected twice"):
@@ -51,33 +54,33 @@ class TestGrain:
                 Orders.ordered_at.grain("month"), Orders.ordered_at.grain("month")
             )
 
-    def test_grain_and_base_select_together(self):
+    def test_grain_and_base_select_together(self) -> None:
         """Different names, so both columns come back."""
         query = Orders.query().dimensions(Orders.ordered_at, Orders.ordered_at.grain("day"))
         assert [f.name for f in query.selected_dimensions] == ["ordered_at", "ordered_at__day"]
 
     @pytest.mark.parametrize("unit", GRAINS)
-    def test_every_grain_of_a_timestamp(self, unit: str):
+    def test_every_grain_of_a_timestamp(self, unit: Grain) -> None:
         """A timestamp takes every grain; a day or coarser comes back as a date."""
-        grained = Orders.ordered_at.grain(unit)  # pyright: ignore[reportArgumentType]
+        grained = Orders.ordered_at.grain(unit)
         assert grained.result_is_date == (unit in ("year", "quarter", "month", "week", "day"))
 
     @pytest.mark.parametrize("unit", ["year", "quarter", "month", "week", "day"])
-    def test_a_date_takes_day_and_coarser(self, unit: str):
+    def test_a_date_takes_day_and_coarser(self, unit: Grain) -> None:
         """Each of these is a whole number of days."""
-        assert Orders.ordered_on.grain(unit).name == f"ordered_on__{unit}"  # pyright: ignore[reportArgumentType]
+        assert Orders.ordered_on.grain(unit).name == f"ordered_on__{unit}"
 
     @pytest.mark.parametrize("unit", ["hour", "minute", "second"])
-    def test_a_date_refuses_finer_than_day(self, unit: str):
+    def test_a_date_refuses_finer_than_day(self, unit: Grain) -> None:
         """A date has no hours."""
         with pytest.raises(ValueError, match=f"'ordered_on' is a date, so it has no '{unit}'"):
-            Orders.ordered_on.grain(unit)  # pyright: ignore[reportArgumentType]
+            Orders.ordered_on.grain(unit)
 
-    def test_an_untyped_dimension_takes_any_grain(self):
+    def test_an_untyped_dimension_takes_any_grain(self) -> None:
         """Without a declared type there is nothing to check against."""
         assert Orders.untyped.grain("second").name == "untyped__second"
 
-    def test_an_optional_declaration_is_checked_as_the_type_it_wraps(self):
+    def test_an_optional_declaration_is_checked_as_the_type_it_wraps(self) -> None:
         """``X | None`` and ``Optional[X]`` are a nullable column of type ``X``."""
 
         class Nullable(SemanticView, view="nullable"):
@@ -89,23 +92,23 @@ class TestGrain:
         with pytest.raises(ValueError, match="'ordered_on' is a date, so it has no 'hour'"):
             Nullable.ordered_on.grain("hour")
 
-    def test_a_non_temporal_type_is_refused(self):
+    def test_a_non_temporal_type_is_refused(self) -> None:
         """A string dimension cannot be truncated."""
         with pytest.raises(TypeError, match="'region' is declared as str"):
             Orders.region.grain("month")
 
     @pytest.mark.parametrize("unit", ["fortnight", "millisecond", "decade", "WEEK", ""])
-    def test_unknown_unit(self, unit: str):
+    def test_unknown_unit(self, unit: Grain) -> None:
         """Only the units all three backends share, spelled in lower case."""
         with pytest.raises(ValueError, match="grain\\(\\) takes one of 'year'"):
-            Orders.ordered_at.grain(unit)  # pyright: ignore[reportArgumentType]
+            Orders.ordered_at.grain(unit)
 
-    def test_cannot_truncate_twice(self):
+    def test_cannot_truncate_twice(self) -> None:
         """Truncate the base instead."""
         with pytest.raises(TypeError, match="already truncated. Call grain\\('year'\\) on"):
             Orders.ordered_at.grain("month").grain("year")
 
-    def test_name_clash_with_a_real_field(self):
+    def test_name_clash_with_a_real_field(self) -> None:
         """A model field already named like the grain's column wins, and the grain is refused."""
 
         class Clash(SemanticView, view="clash"):
@@ -115,12 +118,12 @@ class TestGrain:
         with pytest.raises(ValueError, match="'ordered_at__week', which is already a field"):
             Clash.ordered_at.grain("week")
 
-    def test_metrics_and_facts_have_no_grain(self):
+    def test_metrics_and_facts_have_no_grain(self) -> None:
         """Only a dimension groups, so only a dimension truncates."""
         assert not hasattr(Orders.revenue, "grain")
         assert not hasattr(Orders.unit_price, "grain")
 
-    def test_inherited_dimension_grains_bind_to_the_subclass(self):
+    def test_inherited_dimension_grains_bind_to_the_subclass(self) -> None:
         """A subclass's copy of the field does not hand out its parent's grains."""
 
         class Base(SemanticView, view="base"):
@@ -138,7 +141,7 @@ class TestGrain:
         sql = Child.query().dimensions(child_week).to_sql("duckdb")
         assert "semantic_view('child'" in sql
 
-    def test_a_grain_from_another_model_is_refused(self):
+    def test_a_grain_from_another_model_is_refused(self) -> None:
         """The query's ownership check applies to grains too."""
 
         class Other(SemanticView, view="other"):
@@ -194,12 +197,12 @@ class TestNoFilters:
             lambda f: f.lookup(Exact, datetime.date(2024, 1, 1)),
         ],
     )
-    def test_every_filter_is_refused(self, build: Any):
+    def test_every_filter_is_refused(self, build: Any) -> None:
         """Each operator and named method raises, naming the base to filter instead."""
         with pytest.raises(TypeError, match="Filter 'ordered_at' instead"):
             build(Orders.ordered_at.grain("week"))
 
-    def test_the_base_still_filters(self):
+    def test_the_base_still_filters(self) -> None:
         """Refusing the grain's filters leaves its base's alone."""
         assert (Orders.ordered_at == 1) == Exact(field_name="ordered_at", value=1)
 
@@ -231,13 +234,13 @@ class TestSQL:
             ("second", """DATE_TRUNC('second', "ORDERED_AT")"""),
         ],
     )
-    def test_snowflake(self, unit: str, expression: str):
+    def test_snowflake(self, unit: Grain, expression: str) -> None:
         """
         Snowflake: weeks from ``DAYOFWEEKISO``, which ``WEEK_START`` does not change.
 
         ``DATE_TRUNC('week', ...)`` would start on whatever day the session parameter names.
         """
-        grained = Orders.ordered_at.grain(unit)  # pyright: ignore[reportArgumentType]
+        grained = Orders.ordered_at.grain(unit)
         assert _sql("snowflake", grained) == (
             f'SELECT AGG("REVENUE") AS "revenue", {expression} AS "ordered_at__{unit}"\n'
             'FROM "ORDERS"\n'
@@ -266,7 +269,7 @@ class TestSQL:
             ),
         ],
     )
-    def test_databricks(self, unit: str, expression: str):
+    def test_databricks(self, unit: Grain, expression: str) -> None:
         """
         Databricks: ``DATE_TRUNC`` weeks start on Monday; day and coarser cast to DATE.
 
@@ -274,14 +277,14 @@ class TestSQL:
         which returns a ``TIMESTAMP`` even for a ``TIMESTAMP_NTZ`` column and so would turn
         a naive value into one in the session time zone.
         """
-        grained = Orders.ordered_at.grain(unit)  # pyright: ignore[reportArgumentType]
+        grained = Orders.ordered_at.grain(unit)
         assert _sql("databricks", grained) == (
             f"SELECT MEASURE(`revenue`) AS `revenue`, {expression} AS `ordered_at__{unit}`\n"
             "FROM `orders`\n"
             "GROUP BY ALL"
         )
 
-    def test_duckdb_computes_inside_the_call(self):
+    def test_duckdb_computes_inside_the_call(self) -> None:
         """
         DuckDB: an expression dimension inside ``semantic_view()``, aliased.
 
@@ -300,7 +303,7 @@ class TestSQL:
         ("dialect", "column"),
         [("snowflake", '"ORDER_DATE"'), ("databricks", "`ORDER_DATE`"), ("duckdb", '"ORDER_DATE"')],
     )
-    def test_source_column_is_truncated(self, dialect: str, column: str):
+    def test_source_column_is_truncated(self, dialect: str, column: str) -> None:
         """A ``source=`` base truncates its source column, under the grain's own name."""
         sql = _sql(dialect, Orders.ordered_on.grain("month"))
         assert f"DATE_TRUNC('month', {column})" in sql.replace("''", "'")
@@ -310,12 +313,12 @@ class TestSQL:
         ("dialect", "alias"),
         [("snowflake", '"ordered_at__day"'), ("databricks", "`ordered_at__day`")],
     )
-    def test_order_by_names_the_alias(self, dialect: str, alias: str):
+    def test_order_by_names_the_alias(self, dialect: str, alias: str) -> None:
         """Ordering by a grain orders by its column, not by the base's."""
         day = Orders.ordered_at.grain("day")
         assert _sql(dialect, day, order=day.desc()).endswith(f"ORDER BY {alias} DESC")
 
-    def test_order_by_unselected_grain_is_refused(self):
+    def test_order_by_unselected_grain_is_refused(self) -> None:
         """Like any dimension, a grain must be selected to order by it."""
         query = (
             Orders.query()
@@ -326,7 +329,7 @@ class TestSQL:
         with pytest.raises(ValueError, match="ordered_at__day.*does not select"):
             query.to_sql()
 
-    def test_filter_on_base_with_grain_selected(self):
+    def test_filter_on_base_with_grain_selected(self) -> None:
         """The base's filter goes to WHERE; the grain groups."""
         sql = (
             Orders.query()
@@ -387,11 +390,11 @@ class TestDuckDBExecution:
         close_pool(engine._pool)
 
     @pytest.mark.parametrize("unit", GRAINS)
-    def test_revenue_by_grain(self, orders_engine: Any, unit: str):  # noqa: ARG002
+    def test_revenue_by_grain(self, orders_engine: Any, unit: Grain) -> None:  # noqa: ARG002
         """Values and types match the oracle, as on Snowflake and Databricks."""
         from orders import expected_by_grain
 
-        period = OrdersView.ordered_at.grain(unit)  # pyright: ignore[reportArgumentType]
+        period = OrdersView.ordered_at.grain(unit)
         query = OrdersView.query(metrics=[OrdersView.revenue], dimensions=[period]).order_by(period)
         with query.execute() as cursor:
             rows = [(int(r[0]), r[1]) for r in cursor.fetchall()]
